@@ -14,9 +14,17 @@ _DOMAIN_IN_TEXT = re.compile(
 )
 
 _URL_IN_TEXT = re.compile(
-    r"\b(?:https?|hxxps?)\s*(?::|\[\s*:\s*\]|\(\s*:\s*\))"
-    r'\s*/\s*/\s*[^\s<>"“”]+',
+    r"\b(?P<scheme>https?|hxxps?)\s*(?::|\[\s*:\s*\]|\(\s*:\s*\))"
+    r'\s*/\s*/\s*(?P<body>[^\s<>"“”]+)',
     re.IGNORECASE,
+)
+_URL_SEPARATOR_SPACES = re.compile(r"\s+([./?#=&()[\]:])\s*|([:/?#=&([])\s+")
+_DEFANGED_DOT = re.compile(r"\[\.\]|\(\.\)|\[dot\]|\(dot\)", re.IGNORECASE)
+_IP_IN_TEXT = re.compile(
+    r"""(?:^|[\s(\["'“‘<])"""
+    rf"((?:[0-9]{{1,3}}{_DOMAIN_DOT}){{3}}[0-9]{{1,3}}|[0-9a-f:]*:[0-9a-f:.]*:[0-9a-f:.]*)"
+    r"""(/\d+)?(?=[.,;!?)}\]>"'”’]*(?:\s|$))""",
+    re.IGNORECASE | re.ASCII,
 )
 
 
@@ -52,22 +60,51 @@ class IoCManager(ReportEntityManager):
         if not text:
             return REST_IGNORED
 
-        text_without_urls, url_count = _URL_IN_TEXT.subn(" ", text)
-        domains = {self.__refang(match.group(1).lower()) for match in _DOMAIN_IN_TEXT.finditer(text_without_urls)}
+        # Retain support for IoCs pasted on their own with spaces around URL separators.
+        wrappers = " \t\r\n*" + "".join(
+            self.web_svc.BULLET_POINTS + self.web_svc.HYPHENS + self.web_svc.QUOTES + self.web_svc.PERIODS
+        )
+        compact_text = _URL_SEPARATOR_SPACES.sub(lambda match: match[1] or match[2], text.strip(wrappers))
+        if _URL_IN_TEXT.fullmatch(compact_text):
+            text = compact_text
 
-        if len(domains) > 1 or (domains and url_count):
+        urls = [self._refang_url(match) for match in _URL_IN_TEXT.finditer(text)]
+        text_without_urls = _URL_IN_TEXT.sub(" ", text)
+        domains = {self.__refang(match[1].lower()) for match in _DOMAIN_IN_TEXT.finditer(text_without_urls)}
+        public_ips = set()
+        for match in _IP_IN_TEXT.finditer(text_without_urls):
+            address = self.__refang(match[1]) + (match[2] or "")
+            is_public, _ = check_if_public_ip(address)
+            if is_public:
+                public_ips.add(address)
+
+        if len(urls) + len(domains) + len(public_ips) > 1:
             return {
                 **REST_IGNORED,
                 "alert_user": 1,
                 "info": "This sentence contains multiple possible IoCs. Enter the one you want to save.",
             }
 
+        if urls:
+            return urls[0]
         if domains:
             return next(iter(domains))
 
         cleaned_ioc_text = self.__refang(text)
-        _is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
+        is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
+        if is_public_ip is None and public_ips:
+            return next(iter(public_ips))
         return cleaned_ioc_text
+
+    def _refang_url(self, match):
+        scheme = match["scheme"].lower().replace("xx", "tt")
+        body = _DEFANGED_DOT.sub(".", match["body"])
+        trailing_punctuation = ".,;!?'" + "".join(self.web_svc.QUOTES)
+        body = body.rstrip(trailing_punctuation)
+        for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
+            while body.endswith(closing) and body.count(closing) > body.count(opening):
+                body = body[:-1].rstrip(trailing_punctuation)
+        return f"{scheme}://{body}"
 
     async def update_ioc(self, request, criteria=None, adding=False, deleting=False):
         """Function to update a sentence as an indicator of compromise."""

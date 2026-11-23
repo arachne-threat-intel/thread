@@ -335,11 +335,31 @@ class TestIoCs(ThreadAppTest):
             dirty_text="Traffic passed through (go[.]edge[dot]example.net), then continued.",
         )
 
+    async def test_suggest_single_url_from_prose(self):
+        for sentence in (
+            "The client reached https://edge.example.net/login?roles=a,b&mode=full, then disconnected.",
+            "The client reached (hxxps[:]//edge[.]example[.]net/login?roles=a,b&mode=full).",
+        ):
+            with self.subTest(sentence=sentence):
+                url = "https://edge.example.net/login?roles=a,b&mode=full"
+                report_id, sentence_id = await self.create_report_with_sentence(sentence)
+                response = await self.client.post(
+                    "/rest", json={"index": "suggest_indicator_of_compromise", "sentence_id": sentence_id}
+                )
+                self.assertEqual(response.status, 200)
+                self.assertEqual(await response.json(), url)
+                self.assertEqual(
+                    await self.db.get(self.TABLE, equal={"report_id": report_id, "sentence_id": sentence_id}), []
+                )
+                await self.check_allowed_ioc(url, suggest_and_save=True, report_id=report_id, sen_id=sentence_id)
+
     async def test_ambiguous_iocs_require_manual_selection(self):
         cases = (
             "The report at docs.example.org identifies https://edge.example.net/login.",
             "The report at docs.example.org identifies hxxps[:]//edge[.]example[.]net/login.",
             "The redirect went from one.example.org to two.example.net.",
+            "The client reached https://one.example.org/a and https://two.example.net/b.",
+            "The client saw one.example.org resolve to 8.8.8.8.",
         )
 
         for sentence in cases:
@@ -347,16 +367,21 @@ class TestIoCs(ThreadAppTest):
                 report_id, sentence_id = await self.create_report_with_sentence(sentence)
                 ioc_query = {"report_id": report_id, "sentence_id": sentence_id}
 
-                for endpoint in ("suggest_indicator_of_compromise", "suggest_and_save_ioc"):
-                    with self.subTest(endpoint=endpoint):
-                        response = await self.client.post(
-                            "/rest",
-                            json={"index": endpoint, "sentence_id": sentence_id},
-                        )
-                        self.assertEqual(response.status, 202)
-                        result = await response.json()
-                        self.assertEqual(result["ignored"], 1)
-                        self.assertEqual(result["alert_user"], 1)
-                        self.assertIn("Enter the one you want to save", result["info"])
-                        self.assertNotIn("ioc_text", result)
-                        self.assertEqual(await self.db.get(self.TABLE, equal=ioc_query), [])
+                for saved_ioc in (None, "previous.example.org"):
+                    if saved_ioc:
+                        await self.check_allowed_ioc(saved_ioc, report_id=report_id, sen_id=sentence_id)
+                    before = await self.db.get(self.TABLE, equal=ioc_query)
+
+                    for endpoint in ("suggest_indicator_of_compromise", "suggest_and_save_ioc"):
+                        with self.subTest(endpoint=endpoint, saved_ioc=saved_ioc):
+                            response = await self.client.post(
+                                "/rest",
+                                json={"index": endpoint, "sentence_id": sentence_id},
+                            )
+                            self.assertEqual(response.status, 202)
+                            result = await response.json()
+                            self.assertEqual(result["ignored"], 1)
+                            self.assertEqual(result["alert_user"], 1)
+                            self.assertIn("Enter the one you want to save", result["info"])
+                            self.assertNotIn("ioc_text", result)
+                            self.assertEqual(await self.db.get(self.TABLE, equal=ioc_query), before)
