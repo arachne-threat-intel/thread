@@ -313,7 +313,7 @@ class TestIoCs(ThreadAppTest):
 
     async def test_suggest_domain_from_hazy_hawk_prose_without_saving(self):
         report_id, sentence_id = await self.create_report_with_sentence(
-            "After several redirects, the browser reached viralclipnow.xyz ."
+            "After several redirects, the browser reached viralclipnow[.]xyz."
         )
 
         response = await self.client.post(
@@ -336,12 +336,22 @@ class TestIoCs(ThreadAppTest):
         )
 
     async def test_suggest_single_url_from_prose(self):
-        for sentence in (
-            "The client reached https://edge.example.net/login?roles=a,b&mode=full, then disconnected.",
-            "The client reached (hxxps[:]//edge[.]example[.]net/login?roles=a,b&mode=full).",
-        ):
+        login_url = "https://edge.example.net/login?roles=a,b&mode=full"
+        cases = (
+            ("The client reached https://edge.example.net/login?roles=a,b&mode=full, then disconnected.", login_url),
+            ("The client reached (hxxps[:]//edge[.]example[.]net/login?roles=a,b&mode=full).", login_url),
+            (
+                "The client reached (https://edge.example.net/download!) before disconnecting.",
+                "https://edge.example.net/download!",
+            ),
+            (
+                "The client reached ([https://edge.example.net/file(v2)?]) before disconnecting.",
+                "https://edge.example.net/file(v2)?",
+            ),
+            ('"https://edge.example.net/download!"', "https://edge.example.net/download!"),
+        )
+        for sentence, url in cases:
             with self.subTest(sentence=sentence):
-                url = "https://edge.example.net/login?roles=a,b&mode=full"
                 report_id, sentence_id = await self.create_report_with_sentence(sentence)
                 response = await self.client.post(
                     "/rest", json={"index": "suggest_indicator_of_compromise", "sentence_id": sentence_id}

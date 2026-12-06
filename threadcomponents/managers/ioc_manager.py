@@ -19,6 +19,18 @@ _URL_IN_TEXT = re.compile(
     re.IGNORECASE,
 )
 _URL_SEPARATOR_SPACES = re.compile(r"\s+([./?#=&()[\]:])\s*|([:/?#=&([])\s+")
+_URL_PROSE_DELIMITERS = {
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "<": ">",
+    '"': '"',
+    "'": "'",
+    "`": "`",
+    "“": "”",
+    "‘": "’",
+    "❝": "❞",
+}
 _DEFANGED_DOT = re.compile(r"\[\.\]|\(\.\)|\[dot\]|\(dot\)", re.IGNORECASE)
 _IP_IN_TEXT = re.compile(
     r"""(?:^|[\s(\["'“‘<])"""
@@ -64,8 +76,11 @@ class IoCManager(ReportEntityManager):
         wrappers = " \t\r\n*" + "".join(
             self.web_svc.BULLET_POINTS + self.web_svc.HYPHENS + self.web_svc.QUOTES + self.web_svc.PERIODS
         )
-        compact_text = _URL_SEPARATOR_SPACES.sub(lambda match: match[1] or match[2], text.strip(wrappers))
-        if _URL_IN_TEXT.fullmatch(compact_text):
+        stripped_text = text.strip(wrappers)
+        compact_text = _URL_SEPARATOR_SPACES.sub(lambda match: match[1] or match[2], stripped_text)
+        first_url = _URL_IN_TEXT.search(text)
+        delimited = first_url and text[first_url.start() - 1 : first_url.start()] in _URL_PROSE_DELIMITERS
+        if _URL_IN_TEXT.fullmatch(compact_text) and (not delimited or compact_text != stripped_text):
             text = compact_text
 
         urls = [self._refang_url(match) for match in _URL_IN_TEXT.finditer(text)]
@@ -100,6 +115,27 @@ class IoCManager(ReportEntityManager):
         scheme = match["scheme"].lower().replace("xx", "tt")
         body = _DEFANGED_DOT.sub(".", match["body"])
         trailing_punctuation = ".,;!?'" + "".join(self.web_svc.QUOTES)
+        opening = match.string[match.start() - 1 : match.start()]
+        closing = _URL_PROSE_DELIMITERS.get(opening)
+        if closing:
+            if match.string[match.end() : match.end() + 1] == closing:
+                # Angle brackets and double quotes already stop the URL match.
+                return f"{scheme}://{body}"
+            if opening in "([{":
+                depth = 0
+                for index, character in enumerate(body):
+                    if character == opening:
+                        depth += 1
+                    elif character == closing:
+                        if depth == 0:
+                            return f"{scheme}://{body[:index]}"
+                        depth -= 1
+            else:
+                outside_punctuation = trailing_punctuation + "".join(self.web_svc.PERIODS + self.web_svc.HYPHENS)
+                enclosed = body.rstrip(outside_punctuation.replace(closing, ""))
+                if enclosed.endswith(closing):
+                    return f"{scheme}://{enclosed[:-1]}"
+
         body = body.rstrip(trailing_punctuation)
         for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
             while body.endswith(closing) and body.count(closing) > body.count(opening):
