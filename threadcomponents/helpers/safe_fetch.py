@@ -179,12 +179,15 @@ def safe_request(
     max_redirects=DEFAULT_MAX_REDIRECTS,
     max_bytes=DEFAULT_MAX_BYTES,
     headers=None,
+    verify=True,
 ):
     """Make a GET or HEAD request to a user-supplied URL under the outbound request policy.
 
-    Redirects are followed manually so each hop is checked. Returns a ``requests.Response`` whose ``url`` is the
-    final URL and whose content has been read in full (up to ``max_bytes``). Raises ``DisallowedURLError`` if the
-    URL or any redirect breaks the policy, and ``requests.exceptions.RequestException`` for network errors.
+    Redirects are followed manually so each hop is checked. Returns a closed ``requests.Response`` whose ``url`` is
+    the final URL. For GET, its content has been read in full, up to ``max_bytes``. For HEAD, its content is empty.
+    Raises ``DisallowedURLError`` if the URL or any redirect breaks the policy, and
+    ``requests.exceptions.RequestException`` for network errors and oversized bodies. ``verify`` is passed to
+    requests for TLS certificate verification; leave it as True outside tests.
     """
     method = method.upper()
     if method not in {"GET", "HEAD"}:
@@ -192,20 +195,30 @@ def safe_request(
 
     current_url = url
     with _new_session() as session:
+        adapter = session.get_adapter("https://")
         for hop in range(max_redirects + 1):
             try:
                 check_url(current_url)
             except DisallowedURLError:
                 logger.warning("Refused outbound request to host %s (hop %d)", _host_for_log(current_url), hop)
                 raise
-            response = session.request(
-                method, current_url, timeout=timeout, allow_redirects=False, stream=True, headers=headers
-            )
+            prepared = session.prepare_request(requests.Request(method, current_url, headers=headers))
+            # Send one hop on the adapter directly. Session.send() would run requests' redirect handling, which reads
+            # the whole body of a redirect response, with no size limit, even when redirects aren't followed.
+            response = adapter.send(prepared, stream=True, timeout=timeout, verify=verify)
             location = response.headers.get("Location")
             if response.status_code in _REDIRECT_STATUSES and location:
+                # Discard the redirect body without reading it.
                 response.close()
                 current_url = urljoin(current_url, location)
                 continue
+            if method == "HEAD":
+                # A HEAD response has no body. Its Content-Length describes the GET representation, so the size limit
+                # doesn't apply.
+                response._content = b""
+                response._content_consumed = True
+                response.close()
+                return response
             return _read_limited(response, max_bytes)
 
     raise requests.exceptions.TooManyRedirects(f"Exceeded {max_redirects} redirects.")

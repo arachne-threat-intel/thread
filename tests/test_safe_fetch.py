@@ -1,5 +1,10 @@
 import logging
+import os
+import shutil
 import socket
+import ssl
+import subprocess
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -37,17 +42,37 @@ class _Handler(BaseHTTPRequestHandler):
     routes: ClassVar[dict] = {}
     hits: ClassVar[list] = []
 
-    def do_GET(self):
+    bytes_sent = 0
+
+    def _respond(self, send_body):
         _Handler.hits.append(self.path)
         status, headers, body = _Handler.routes.get(self.path, (404, {}, b"not found"))
         self.send_response(status)
         for key, value in headers.items():
             self.send_header(key, value)
-        self.send_header("Content-Length", str(len(body)))
+        if body == "endless":
+            # Sends until the client closes the connection, or 64 MB as a safety limit for the test
+            self.end_headers()
+            chunk = b"a" * 65536
+            try:
+                while send_body and _Handler.bytes_sent < 64 * 1024 * 1024:
+                    self.wfile.write(chunk)
+                    _Handler.bytes_sent += len(chunk)
+            except OSError:
+                pass
+            self.close_connection = True
+            return
+        if "Content-Length" not in headers:
+            self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if send_body:
+            self.wfile.write(body)
 
-    do_HEAD = do_GET
+    def do_GET(self):
+        self._respond(send_body=True)
+
+    def do_HEAD(self):
+        self._respond(send_body=False)
 
     def log_message(self, *args):
         pass
@@ -69,6 +94,7 @@ class LocalServerTestCase(unittest.TestCase):
     def setUp(self):
         _Handler.routes = {}
         _Handler.hits = []
+        _Handler.bytes_sent = 0
 
 
 class TestPublicAddress(unittest.TestCase):
@@ -173,11 +199,11 @@ class TestSafeRequestRefusals(LocalServerTestCase):
         resolver = fake_getaddrinfo({"news.example.test": [PUBLIC_IP]})
         with (
             mock.patch("socket.getaddrinfo", side_effect=resolver),
-            mock.patch.object(requests.Session, "request", return_value=redirect) as session_request,
+            mock.patch.object(safe_fetch._CheckedAdapter, "send", return_value=redirect) as adapter_send,
             self.assertRaises(DisallowedURLError),
         ):
             safe_request("GET", "http://news.example.test/article")
-        self.assertEqual(session_request.call_count, 1)
+        self.assertEqual(adapter_send.call_count, 1)
 
     def test_dns_answer_changing_after_check_is_refused_at_connect(self):
         # First lookup (the pre-check) is public; the lookup at connect time is internal.
@@ -248,6 +274,23 @@ class TestSafeRequestFetching(LocalServerTestCase):
         response = safe_request("HEAD", self.url("/page"))
         self.assertEqual(response.status_code, 200)
 
+    def test_head_with_large_declared_size_succeeds(self):
+        # A HEAD response's Content-Length describes the GET body, which isn't sent; the size cap doesn't apply.
+        _Handler.routes = {"/large": (200, {"Content-Length": str(50 * 1024 * 1024)}, b"")}
+        response = safe_request("HEAD", self.url("/large"), max_bytes=1024)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"")
+
+    def test_redirect_body_is_not_read(self):
+        _Handler.routes = {
+            "/start": (302, {"Location": "/end"}, "endless"),
+            "/end": (200, {}, b"done"),
+        }
+        response = safe_request("GET", self.url("/start"), max_bytes=1024)
+        self.assertEqual(response.text, "done")
+        # Only what socket buffers hold before the client closes the connection, not the whole 64 MB.
+        self.assertLess(_Handler.bytes_sent, 16 * 1024 * 1024)
+
 
 class TestWebServiceUsesPolicy(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -274,6 +317,90 @@ class TestWebServiceUsesPolicy(unittest.IsolatedAsyncioTestCase):
     def test_urls_match_with_refused_url(self):
         with self.assertRaises(ValueError):
             self.web_svc.urls_match(testing_url="http://127.0.0.1/a", matches_with="http://127.0.0.1/b")
+
+
+def _make_certificates(directory, hostname):
+    """Create a test CA and a server certificate for ``hostname`` with openssl. Returns (ca_path, cert_path, key_path)."""
+
+    def path(name):
+        return os.path.join(directory, name)
+
+    ec_key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+    with open(path("ca.cnf"), "w") as f:
+        f.write(
+            "[req]\ndistinguished_name=dn\n[dn]\n[ca]\nbasicConstraints=critical,CA:TRUE\n"
+            "keyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n"
+        )
+    with open(path("server.cnf"), "w") as f:
+        f.write(
+            f"subjectAltName=DNS:{hostname}\nbasicConstraints=critical,CA:FALSE\n"
+            "extendedKeyUsage=serverAuth\nkeyUsage=critical,digitalSignature\n"
+            "authorityKeyIdentifier=keyid\nsubjectKeyIdentifier=hash\n"
+        )
+    commands = [
+        ["openssl", "req", "-x509", *ec_key, "-keyout", path("ca.key"), "-out", path("ca.pem"), "-days", "1"]
+        + ["-subj", "/CN=Thread test CA", "-config", path("ca.cnf"), "-extensions", "ca"],
+        ["openssl", "req", *ec_key, "-keyout", path("key.pem"), "-out", path("server.csr"), "-subj", f"/CN={hostname}"]
+        + ["-config", path("ca.cnf")],
+        ["openssl", "x509", "-req", "-in", path("server.csr"), "-CA", path("ca.pem"), "-CAkey", path("ca.key")]
+        + ["-CAcreateserial", "-out", path("cert.pem"), "-days", "1", "-extfile", path("server.cnf")],
+    ]
+    for command in commands:
+        subprocess.run(command, check=True, capture_output=True)
+    return path("ca.pem"), path("cert.pem"), path("key.pem")
+
+
+@unittest.skipUnless(shutil.which("openssl"), "openssl is needed to create test certificates")
+class TestHttpsHostnameChecks(unittest.TestCase):
+    """The connect-time check changes only the address dialled: TLS must still use the URL's hostname."""
+
+    HOSTNAME = "news.example.test"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tempdir = tempfile.TemporaryDirectory()
+        cls.ca_path, cert_path, key_path = _make_certificates(cls.tempdir.name, cls.HOSTNAME)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert_path, key_path)
+        cls.sni_names = []
+
+        def record_sni(ssl_socket, server_name, ssl_context):
+            cls.sni_names.append(server_name)
+
+        context.sni_callback = record_sni
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        cls.server.socket = context.wrap_socket(cls.server.socket, server_side=True)
+        cls.port = cls.server.server_address[1]
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.tempdir.cleanup()
+
+    def setUp(self):
+        _Handler.routes = {"/": (200, {}, b"secure page")}
+        _Handler.hits = []
+        type(self).sni_names.clear()
+        # Both names resolve to the local test server; treat its address as public for this test only.
+        resolver = fake_getaddrinfo({self.HOSTNAME: ["127.0.0.1"], "other.example.test": ["127.0.0.1"]})
+        for patcher in (
+            mock.patch("socket.getaddrinfo", side_effect=resolver),
+            mock.patch.object(safe_fetch, "is_public_address", return_value=True),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_sni_and_certificate_use_url_hostname(self):
+        response = safe_request("GET", f"https://{self.HOSTNAME}:{self.port}/", verify=self.ca_path)
+        self.assertEqual(response.text, "secure page")
+        self.assertIn(self.HOSTNAME, self.sni_names)
+
+    def test_certificate_for_another_host_is_rejected(self):
+        with self.assertRaises(requests.exceptions.SSLError):
+            safe_request("GET", f"https://other.example.test:{self.port}/", verify=self.ca_path)
+        self.assertEqual(_Handler.hits, [])
 
 
 if __name__ == "__main__":
