@@ -118,6 +118,8 @@ On Thread's homepage, enter a web page URL (sorry no PDFs yet) to process it and
 
 If you see an error in the queue, this means the website did not like us trying to fetch its contents, or something on the site could not be parsed. We will periodically check for these errors and work on improvements to the submission process.
 
+Thread only fetches public websites over `http` or `https`. URLs that point to, or redirect to, local or private network addresses are refused, including when Thread runs locally.
+
 When the URL has been processed and its report is ready, a new card will appear (in the **Needs Review** column). Each card will have two buttons:
 - **Source**: this links back to original URL where the report originated from
 - **Analyse**: this button links to the Thread-analysed report
