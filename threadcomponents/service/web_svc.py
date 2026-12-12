@@ -416,6 +416,12 @@ class WebService:
             raise ValueError(url_error)
         if not accept_url:  # Raise an error if the url could be parsed but does not have sufficient components
             raise ValueError(url_error)
+        # Check the url does not contain an IP address, before anything requests it
+        created_ip = None
+        with suppress(ValueError):
+            created_ip = ip_address(parsed_url.hostname)
+        if created_ip:  # Raise an error if an IP address object was successfully created from the url's hostname
+            raise ValueError(url_error)
         # Check the destination is allowed before anything (including url_allowed()) makes a request to it
         try:
             check_url(url)
@@ -427,12 +433,6 @@ class WebService:
             # Check a request-response can be retrieved from this url
             self.get_response_from_url(url, log_errors=False, allow_error=False)
         except (requests.exceptions.ConnectionError, DisallowedURLError):
-            raise ValueError(url_error)
-        # Check the url does not contain an IP address
-        created_ip = None
-        with suppress(ValueError):
-            created_ip = ip_address(parsed_url.hostname)
-        if created_ip:  # Raise an error if an IP address object was successfully created from the url's hostname
             raise ValueError(url_error)
 
     @staticmethod

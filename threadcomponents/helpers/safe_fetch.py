@@ -18,6 +18,7 @@ rather than the destination's.
 import ipaddress
 import logging
 import socket
+import time
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -31,15 +32,32 @@ ALLOWED_SCHEMES = frozenset({"http", "https"})
 DEFAULT_TIMEOUT = (5, 15)  # (connect, read) seconds
 DEFAULT_MAX_REDIRECTS = 5
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
+DEFAULT_MAX_READ_SECONDS = 30
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
+
+# IPv6 ranges that carry an IPv4 address in their last 32 bits. Python's ipaddress treats some of them as global,
+# so the embedded IPv4 address is checked as well: NAT64 (RFC 6052 and RFC 8215) and the deprecated
+# IPv4-compatible form (::a.b.c.d).
+_IPV4_EMBEDDING_NETWORKS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("::/96"),
+)
+# Ranges refused explicitly, in addition to ipaddress's own checks. Site-local (fec0::/10) is deprecated and not
+# globally routable; older Python releases also had incomplete range tables (CVE-2024-4032).
+_REFUSED_NETWORKS = (ipaddress.ip_network("fec0::/10"),)
 
 
 class DisallowedURLError(ValueError):
     """Raised when a URL or one of its redirects points somewhere the policy does not allow."""
 
 
+class ResponseTooLarge(requests.exceptions.RequestException):
+    """Raised when a response body is larger than the allowed size."""
+
+
 def _embedded_ipv4(address):
-    """Return an IPv4 address carried inside an IPv6 address (mapped, 6to4 or Teredo forms), if any."""
+    """Return an IPv4 address carried inside an IPv6 address (mapped, 6to4, Teredo, NAT64 or IPv4-compatible)."""
     if address.version != 6:
         return None
     if address.ipv4_mapped:
@@ -48,6 +66,8 @@ def _embedded_ipv4(address):
         return address.sixtofour
     if address.teredo:
         return address.teredo[1]
+    if any(address in network for network in _IPV4_EMBEDDING_NETWORKS):
+        return ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
     return None
 
 
@@ -56,6 +76,8 @@ def is_public_address(address):
     try:
         address = ipaddress.ip_address(str(address).split("%", 1)[0])
     except ValueError:
+        return False
+    if any(address.version == network.version and address in network for network in _REFUSED_NETWORKS):
         return False
     embedded = _embedded_ipv4(address)
     if embedded is not None and not is_public_address(embedded):
@@ -180,13 +202,15 @@ def safe_request(
     max_bytes=DEFAULT_MAX_BYTES,
     headers=None,
     verify=True,
+    max_read_seconds=DEFAULT_MAX_READ_SECONDS,
 ):
     """Make a GET or HEAD request to a user-supplied URL under the outbound request policy.
 
     Redirects are followed manually so each hop is checked. Returns a closed ``requests.Response`` whose ``url`` is
     the final URL. For GET, its content has been read in full, up to ``max_bytes``. For HEAD, its content is empty.
     Raises ``DisallowedURLError`` if the URL or any redirect breaks the policy, and
-    ``requests.exceptions.RequestException`` for network errors and oversized bodies. ``verify`` is passed to
+    ``requests.exceptions.RequestException`` for network errors, ``ResponseTooLarge`` for oversized bodies and
+    ``requests.exceptions.Timeout`` when reading the body takes longer than ``max_read_seconds`` in total. ``verify`` is passed to
     requests for TLS certificate verification; leave it as True outside tests.
     """
     method = method.upper()
@@ -219,26 +243,34 @@ def safe_request(
                 response._content_consumed = True
                 response.close()
                 return response
-            return _read_limited(response, max_bytes)
+            return _read_limited(response, max_bytes, max_read_seconds)
 
     raise requests.exceptions.TooManyRedirects(f"Exceeded {max_redirects} redirects.")
 
 
-def _read_limited(response, max_bytes):
-    """Read a streamed response body, refusing bodies larger than ``max_bytes``."""
+def _read_limited(response, max_bytes, max_read_seconds=DEFAULT_MAX_READ_SECONDS):
+    """Read a streamed response body, refusing bodies larger than ``max_bytes`` or slower than ``max_read_seconds``.
+
+    The per-read timeout alone doesn't stop a server that sends a byte just often enough, so there is also an overall
+    deadline.
+    """
     try:
         declared = int(response.headers.get("Content-Length", "0"))
     except ValueError:
         declared = 0
     if declared > max_bytes:
         response.close()
-        raise requests.exceptions.ContentDecodingError("The response is larger than the allowed size.")
+        raise ResponseTooLarge("The response is larger than the allowed size.")
+    deadline = time.monotonic() + max_read_seconds
     chunks, total = [], 0
     for chunk in response.iter_content(chunk_size=64 * 1024):
         total += len(chunk)
         if total > max_bytes:
             response.close()
-            raise requests.exceptions.ContentDecodingError("The response is larger than the allowed size.")
+            raise ResponseTooLarge("The response is larger than the allowed size.")
+        if time.monotonic() > deadline:
+            response.close()
+            raise requests.exceptions.Timeout("Reading the response took too long.")
         chunks.append(chunk)
     response._content = b"".join(chunks)
     response._content_consumed = True

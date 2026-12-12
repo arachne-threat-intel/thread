@@ -14,7 +14,13 @@ from unittest import mock
 import requests
 
 from threadcomponents.helpers import safe_fetch
-from threadcomponents.helpers.safe_fetch import DisallowedURLError, check_url, is_public_address, safe_request
+from threadcomponents.helpers.safe_fetch import (
+    DisallowedURLError,
+    ResponseTooLarge,
+    check_url,
+    is_public_address,
+    safe_request,
+)
 from threadcomponents.service.web_svc import WebService
 
 PUBLIC_IP = "93.184.216.34"
@@ -118,13 +124,20 @@ class TestPublicAddress(unittest.TestCase):
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
             "2002:7f00:1::",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a9fe:a9fe",
+            "64:ff9b::a00:1",
+            "64:ff9b:1::a9fe:a9fe",
+            "::127.0.0.1",
+            "::a9fe:a9fe",
+            "fec0::1",
             "not-an-ip",
         ]:
             with self.subTest(address=address):
                 self.assertFalse(is_public_address(address))
 
     def test_allows_public_addresses(self):
-        for address in [PUBLIC_IP, "1.1.1.1", "2606:4700:4700::1111"]:
+        for address in [PUBLIC_IP, "1.1.1.1", "2606:4700:4700::1111", "64:ff9b::808:808"]:
             with self.subTest(address=address):
                 self.assertTrue(is_public_address(address))
 
@@ -266,8 +279,19 @@ class TestSafeRequestFetching(LocalServerTestCase):
 
     def test_size_limit(self):
         _Handler.routes = {"/big": (200, {}, b"x" * 2048)}
-        with self.assertRaises(requests.exceptions.RequestException):
+        with self.assertRaises(ResponseTooLarge):
             safe_request("GET", self.url("/big"), max_bytes=1024)
+
+    def test_size_limit_without_content_length(self):
+        _Handler.routes = {"/stream": (200, {}, "endless")}
+        with self.assertRaises(ResponseTooLarge):
+            safe_request("GET", self.url("/stream"), max_bytes=1024 * 1024)
+
+    def test_overall_read_deadline(self):
+        _Handler.routes = {"/stream": (200, {}, "endless")}
+        # A deadline already passed after the first chunk stops the read, however fast each chunk arrives.
+        with self.assertRaises(requests.exceptions.Timeout):
+            safe_request("GET", self.url("/stream"), max_bytes=64 * 1024 * 1024, max_read_seconds=-1)
 
     def test_head_request(self):
         _Handler.routes = {"/page": (200, {}, b"")}
@@ -302,6 +326,17 @@ class TestWebServiceUsesPolicy(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(url=url), self.assertRaises(ValueError):
                     await self.web_svc.verify_url(None, url=url)
         url_allowed.assert_not_called()
+
+    async def test_verify_url_refuses_ip_literal_before_any_request(self):
+        with (
+            mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()) as url_allowed,
+            mock.patch.object(WebService, "get_response_from_url") as fetch,
+            mock.patch.object(safe_fetch, "is_public_address", return_value=True),
+            self.assertRaises(ValueError),
+        ):
+            await self.web_svc.verify_url(None, url=f"http://{PUBLIC_IP}/")
+        url_allowed.assert_not_called()
+        fetch.assert_not_called()
 
     def test_get_response_from_url_refuses_internal_url(self):
         self.assertIsNone(self.web_svc.get_response_from_url("http://169.254.169.254/", log_errors=False))
