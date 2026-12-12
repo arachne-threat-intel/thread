@@ -210,8 +210,8 @@ def safe_request(
     the final URL. For GET, its content has been read in full, up to ``max_bytes``. For HEAD, its content is empty.
     Raises ``DisallowedURLError`` if the URL or any redirect breaks the policy, and
     ``requests.exceptions.RequestException`` for network errors, ``ResponseTooLarge`` for oversized bodies and
-    ``requests.exceptions.Timeout`` when reading the body takes longer than ``max_read_seconds`` in total. ``verify`` is passed to
-    requests for TLS certificate verification; leave it as True outside tests.
+    ``requests.exceptions.Timeout`` when reading the body takes longer than ``max_read_seconds`` in total.
+    ``verify`` is passed to requests for TLS certificate verification; leave it as True outside tests.
     """
     method = method.upper()
     if method not in {"GET", "HEAD"}:
@@ -263,14 +263,19 @@ def _read_limited(response, max_bytes, max_read_seconds=DEFAULT_MAX_READ_SECONDS
         raise ResponseTooLarge("The response is larger than the allowed size.")
     deadline = time.monotonic() + max_read_seconds
     chunks, total = [], 0
-    for chunk in response.iter_content(chunk_size=64 * 1024):
+    while True:
+        if time.monotonic() > deadline:
+            response.close()
+            raise requests.exceptions.Timeout("Reading the response took too long.")
+        # read1() returns as soon as some data is available, so the deadline is checked between small reads even
+        # when the server sends a Content-Length body slowly. Each read is still bounded by the read timeout.
+        chunk = response.raw.read1(64 * 1024, decode_content=True)
+        if not chunk:
+            break
         total += len(chunk)
         if total > max_bytes:
             response.close()
             raise ResponseTooLarge("The response is larger than the allowed size.")
-        if time.monotonic() > deadline:
-            response.close()
-            raise requests.exceptions.Timeout("Reading the response took too long.")
         chunks.append(chunk)
     response._content = b"".join(chunks)
     response._content_consumed = True

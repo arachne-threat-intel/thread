@@ -6,6 +6,7 @@ import ssl
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
@@ -56,6 +57,18 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         for key, value in headers.items():
             self.send_header(key, value)
+        if body == "drip":
+            # A Content-Length body sent one byte at a time, slowly
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            try:
+                for _ in range(100):
+                    self.wfile.write(b"a")
+                    self.wfile.flush()
+                    time.sleep(0.2)
+            except OSError:
+                pass
+            return
         if body == "endless":
             # Sends until the client closes the connection, or 64 MB as a safety limit for the test
             self.end_headers()
@@ -287,11 +300,13 @@ class TestSafeRequestFetching(LocalServerTestCase):
         with self.assertRaises(ResponseTooLarge):
             safe_request("GET", self.url("/stream"), max_bytes=1024 * 1024)
 
-    def test_overall_read_deadline(self):
-        _Handler.routes = {"/stream": (200, {}, "endless")}
-        # A deadline already passed after the first chunk stops the read, however fast each chunk arrives.
+    def test_overall_read_deadline_for_slow_content_length_body(self):
+        # Each byte arrives well within the read timeout, but the whole body would take 20 s.
+        _Handler.routes = {"/drip": (200, {}, "drip")}
+        started = time.monotonic()
         with self.assertRaises(requests.exceptions.Timeout):
-            safe_request("GET", self.url("/stream"), max_bytes=64 * 1024 * 1024, max_read_seconds=-1)
+            safe_request("GET", self.url("/drip"), max_read_seconds=0.5)
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_head_request(self):
         _Handler.routes = {"/page": (200, {}, b"")}
