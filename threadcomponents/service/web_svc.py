@@ -14,6 +14,8 @@ from bs4 import BeautifulSoup
 from lxml import etree, html
 from newspaper.article import ArticleDownloadState
 
+from threadcomponents.helpers.safe_fetch import DisallowedURLError, OutboundPolicy, check_url, safe_request
+
 # Blocked image types
 BLOCKED_IMG_TYPES = {"gif", "apng", "webp", "avif", "mng", "flif"}
 logger = logging.getLogger(__name__)
@@ -77,8 +79,10 @@ class WebService:
         "\u30fb",
     )
 
-    def __init__(self, route_prefix=None, is_local=True):
+    def __init__(self, route_prefix=None, is_local=True, outbound_allowed_networks=None):
         self.is_local = is_local
+        # Which destinations submitted URLs may reach: public only, unless the config lists internal ranges
+        self.outbound_policy = OutboundPolicy(allowed_networks=outbound_allowed_networks)
         self.cached_responses = {}
         # A dictionary keeping track of the possible report categories
         self.categories_dict = {}
@@ -230,7 +234,13 @@ class WebService:
     async def map_all_html(self, url_input, sentence_limit=None):
         a = newspaper.Article(url_input, keep_article_html=True)
         a.config.MAX_TEXT = None
-        a.download()
+        # Don't let newspaper fetch anything itself: fetch the page through the outbound request policy and
+        # hand newspaper the HTML. Image fetching is off so parsing makes no further requests.
+        a.config.fetch_images = False
+        response = self.get_response_from_url(url_input)
+        if response is None or not response.ok:
+            return None, None
+        a.download(input_html=response.text)
         if a.download_state != ArticleDownloadState.SUCCESS:
             return None, None
         a.parse()
@@ -367,17 +377,11 @@ class WebService:
             return cached
 
         try:
-            with requests.get(url, timeout=(5, 15)) as response:
-                response_clone = requests.Response()
-                response_clone.status_code = response.status_code
-                response_clone.headers = response.headers
-                response_clone._content = response.content
-                response_clone.encoding = response.encoding
-                response_clone.url = response.url
-
-                self.cached_responses[url] = response_clone
-                return response_clone
-        except requests.exceptions.RequestException as e:
+            # All fetches of user-supplied URLs go through the outbound request policy (helpers/safe_fetch.py)
+            response = safe_request("GET", url, policy=self.outbound_policy)
+            self.cached_responses[url] = response
+            return response
+        except (requests.exceptions.RequestException, DisallowedURLError) as e:
             if log_errors:
                 logger.error(f"URL retrieval failure: {e}")
 
@@ -393,8 +397,10 @@ class WebService:
         # Handle any redirects (e.g. https redirects; added '/'s at the end of a url)
         req1 = self.get_response_from_url(testing_url, log_errors=False)
         req2 = self.get_response_from_url(matches_with, log_errors=False)
-        if not req1.url:
+        if req1 is None or not req1.url:
             raise ValueError("A URL has not been specified")
+        if req2 is None:
+            return False
 
         # There can be many further things to check here (e.g. https://stackoverflow.com/questions/5371992)
         # but leaving as this for now
@@ -412,18 +418,24 @@ class WebService:
             raise ValueError(url_error)
         if not accept_url:  # Raise an error if the url could be parsed but does not have sufficient components
             raise ValueError(url_error)
+        # Check the url does not contain an IP address, before anything requests it
+        created_ip = None
+        with suppress(ValueError):
+            created_ip = ip_address(parsed_url.hostname)
+        # Raise an error if the hostname is an IP address, unless it is in an internal range the operator allowed
+        if created_ip and not self.outbound_policy.allows_internal_literal(created_ip):
+            raise ValueError(url_error)
+        # Check the destination is allowed before anything (including url_allowed()) makes a request to it
+        try:
+            check_url(url, policy=self.outbound_policy)
+        except DisallowedURLError:
+            raise ValueError(url_error)
         try:
             # Check the URL is allowed
             await self.url_allowed(request, url)
             # Check a request-response can be retrieved from this url
             self.get_response_from_url(url, log_errors=False, allow_error=False)
-        except requests.exceptions.ConnectionError:
-            raise ValueError(url_error)
-        # Check the url does not contain an IP address
-        created_ip = None
-        with suppress(ValueError):
-            created_ip = ip_address(parsed_url.hostname)
-        if created_ip:  # Raise an error if an IP address object was successfully created from the url's hostname
+        except (requests.exceptions.RequestException, DisallowedURLError):
             raise ValueError(url_error)
 
     @staticmethod
