@@ -13,6 +13,7 @@ from typing import ClassVar
 from unittest import mock
 
 import requests
+from urllib3.exceptions import ProtocolError
 
 from threadcomponents.helpers import safe_fetch
 from threadcomponents.helpers.safe_fetch import (
@@ -308,6 +309,18 @@ class TestSafeRequestFetching(LocalServerTestCase):
             safe_request("GET", self.url("/drip"), max_read_seconds=0.5)
         self.assertLess(time.monotonic() - started, 2)
 
+    def test_interrupted_read_closes_response_and_raises_connection_error(self):
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = mock.Mock()
+        response.raw.read1.side_effect = ProtocolError("Interrupted read")
+        with (
+            mock.patch.object(safe_fetch._CheckedAdapter, "send", return_value=response),
+            self.assertRaises(requests.exceptions.ConnectionError),
+        ):
+            safe_request("GET", self.url("/article"))
+        response.raw.close.assert_called_once_with()
+
     def test_head_request(self):
         _Handler.routes = {"/page": (200, {}, b"")}
         response = safe_request("HEAD", self.url("/page"))
@@ -352,6 +365,17 @@ class TestWebServiceUsesPolicy(unittest.IsolatedAsyncioTestCase):
             await self.web_svc.verify_url(None, url=f"http://{PUBLIC_IP}/")
         url_allowed.assert_not_called()
         fetch.assert_not_called()
+
+    async def test_verify_url_reports_body_failures_as_validation_errors(self):
+        for error in (ResponseTooLarge, requests.exceptions.ReadTimeout):
+            with (
+                self.subTest(error=error),
+                mock.patch("threadcomponents.service.web_svc.check_url"),
+                mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()),
+                mock.patch.object(WebService, "get_response_from_url", side_effect=error),
+                self.assertRaises(ValueError),
+            ):
+                await self.web_svc.verify_url(None, url="https://news.example.test/")
 
     def test_get_response_from_url_refuses_internal_url(self):
         self.assertIsNone(self.web_svc.get_response_from_url("http://169.254.169.254/", log_errors=False))

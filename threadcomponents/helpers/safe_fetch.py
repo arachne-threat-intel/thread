@@ -25,6 +25,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 
 logger = logging.getLogger(__name__)
 
@@ -243,7 +244,13 @@ def safe_request(
                 response._content_consumed = True
                 response.close()
                 return response
-            return _read_limited(response, max_bytes, max_read_seconds)
+            with response:
+                try:
+                    return _read_limited(response, max_bytes, max_read_seconds)
+                except ReadTimeoutError as error:
+                    raise requests.exceptions.ReadTimeout("Reading the response timed out.") from error
+                except HTTPError as error:
+                    raise requests.exceptions.ConnectionError("Reading the response failed.") from error
 
     raise requests.exceptions.TooManyRedirects(f"Exceeded {max_redirects} redirects.")
 
@@ -259,13 +266,11 @@ def _read_limited(response, max_bytes, max_read_seconds=DEFAULT_MAX_READ_SECONDS
     except ValueError:
         declared = 0
     if declared > max_bytes:
-        response.close()
         raise ResponseTooLarge("The response is larger than the allowed size.")
     deadline = time.monotonic() + max_read_seconds
     chunks, total = [], 0
     while True:
         if time.monotonic() > deadline:
-            response.close()
             raise requests.exceptions.Timeout("Reading the response took too long.")
         # read1() returns as soon as some data is available, so the deadline is checked between small reads even
         # when the server sends a Content-Length body slowly. Each read is still bounded by the read timeout.
@@ -274,10 +279,8 @@ def _read_limited(response, max_bytes, max_read_seconds=DEFAULT_MAX_READ_SECONDS
             break
         total += len(chunk)
         if total > max_bytes:
-            response.close()
             raise ResponseTooLarge("The response is larger than the allowed size.")
         chunks.append(chunk)
     response._content = b"".join(chunks)
     response._content_consumed = True
-    response.close()
     return response

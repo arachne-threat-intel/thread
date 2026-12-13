@@ -432,7 +432,7 @@ class WebService:
             await self.url_allowed(request, url)
             # Check a request-response can be retrieved from this url
             self.get_response_from_url(url, log_errors=False, allow_error=False)
-        except (requests.exceptions.ConnectionError, DisallowedURLError):
+        except (requests.exceptions.RequestException, DisallowedURLError):
             raise ValueError(url_error)
 
     @staticmethod
