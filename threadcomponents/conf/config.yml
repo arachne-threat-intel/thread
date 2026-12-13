@@ -46,5 +46,6 @@ sentence_limit: 500
 # By default (empty), Thread only fetches public websites. List CIDR ranges to also allow, for example:
 #   outbound-allowed-networks: ["10.20.0.0/16", "192.168.5.0/24"]
 # Only list ranges you trust: anyone who can submit a URL can make Thread request any address in them.
-# Loopback, link-local (including cloud metadata addresses), unspecified and multicast addresses are always refused.
+# Ranges can be no wider than /8 (IPv4) or /7 (IPv6). Loopback, link-local and other cloud metadata addresses,
+# unspecified, multicast and reserved addresses are always refused.
 outbound-allowed-networks: []

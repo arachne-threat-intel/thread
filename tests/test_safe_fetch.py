@@ -1,3 +1,4 @@
+import ipaddress
 import logging
 import os
 import shutil
@@ -425,9 +426,12 @@ def _make_certificates(directory, hostname):
     return path("ca.pem"), path("cert.pem"), path("key.pem")
 
 
-@unittest.skipUnless(shutil.which("openssl"), "openssl is needed to create test certificates")
 class TestOutboundPolicy(unittest.TestCase):
     """The opt-in allowlist for internal or airgapped networks."""
+
+    def test_ipv4_translated_form_is_checked_in_strict_mode(self):
+        self.assertFalse(is_public_address("::ffff:0:7f00:1"))  # 127.0.0.1, RFC 2765 form
+        self.assertFalse(is_public_address("::ffff:0:a9fe:a9fe"))  # 169.254.169.254
 
     def test_default_policy_allows_public_only(self):
         policy = OutboundPolicy()
@@ -446,7 +450,9 @@ class TestOutboundPolicy(unittest.TestCase):
                 self.assertFalse(policy.allows(address))
 
     def test_never_allowed_addresses_stay_refused_inside_wide_ranges(self):
-        policy = OutboundPolicy(allowed_networks=["0.0.0.0/0", "::/0"])
+        policy = OutboundPolicy(allowed_networks=["10.0.0.0/8", "fc00::/7"])
+        # Startup refuses ranges this wide; set them directly to check the per-address refusals.
+        policy.allowed_networks += (ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0"))
         for address in [
             "127.0.0.1",
             "169.254.169.254",  # cloud metadata
@@ -462,6 +468,19 @@ class TestOutboundPolicy(unittest.TestCase):
             with self.subTest(address=address):
                 self.assertFalse(policy.allows(address))
         self.assertTrue(policy.allows("10.20.1.5"))
+
+    def test_other_special_ranges_stay_refused_inside_wide_ranges(self):
+        policy = OutboundPolicy(allowed_networks=["10.0.0.0/8"])
+        policy.allowed_networks += (ipaddress.ip_network("0.0.0.0/0"),)  # bypass the startup width check
+        for address in ["0.1.2.3", "240.0.0.1", "255.255.255.255", "100.100.100.200"]:
+            with self.subTest(address=address):
+                self.assertFalse(policy.allows(address))
+
+    def test_overly_wide_ranges_are_rejected(self):
+        for value in [["0.0.0.0/0"], ["10.0.0.0/7"], ["::/0"], ["fc00::/6"]]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                OutboundPolicy(allowed_networks=value)
+        OutboundPolicy(allowed_networks=["10.0.0.0/8", "fc00::/7"])
 
     def test_embedded_ipv4_must_also_be_allowed(self):
         policy = OutboundPolicy(allowed_networks=["::ffff:0:0/96"])
@@ -564,6 +583,15 @@ class TestWebServiceAllowlist(unittest.IsolatedAsyncioTestCase):
             await web_svc.verify_url(None, url="http://10.20.1.5/report")
         fetch.assert_called_once()
 
+    async def test_allowed_internal_ipv6_literal_is_accepted(self):
+        web_svc = WebService(outbound_allowed_networks=["fd12:3456::/32"])
+        with (
+            mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()),
+            mock.patch.object(WebService, "get_response_from_url") as fetch,
+        ):
+            await web_svc.verify_url(None, url="http://[fd12:3456::5]/report")
+        fetch.assert_called_once()
+
     async def test_public_ip_literal_is_still_refused_with_allowlist(self):
         web_svc = WebService(outbound_allowed_networks=["10.20.0.0/16"])
         with mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()), self.assertRaises(ValueError):
@@ -576,6 +604,7 @@ class TestWebServiceAllowlist(unittest.IsolatedAsyncioTestCase):
         self.assertIs(request.call_args.kwargs["policy"], web_svc.outbound_policy)
 
 
+@unittest.skipUnless(shutil.which("openssl"), "openssl is needed to create test certificates")
 class TestHttpsHostnameChecks(unittest.TestCase):
     """The connect-time check changes only the address dialled: TLS must still use the URL's hostname."""
 

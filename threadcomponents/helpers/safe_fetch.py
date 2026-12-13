@@ -16,8 +16,8 @@ rather than the destination's.
 
 By default only public destinations are allowed. An operator running Thread on an internal or airgapped network can
 list internal ranges to allow in ``OutboundPolicy(allowed_networks=...)`` (config key ``outbound-allowed-networks``).
-Loopback, link-local (which includes cloud metadata endpoints), unspecified and multicast addresses are refused even
-when a listed range covers them.
+Loopback, link-local and other cloud metadata endpoints, unspecified, multicast and reserved addresses are refused
+even when a listed range covers them, and ranges wider than /8 (IPv4) or /7 (IPv6) are rejected.
 """
 
 import ipaddress
@@ -48,13 +48,21 @@ _IPV4_EMBEDDING_NETWORKS = (
     ipaddress.ip_network("64:ff9b::/96"),
     ipaddress.ip_network("64:ff9b:1::/48"),
     ipaddress.ip_network("::/96"),
+    ipaddress.ip_network("::ffff:0:0:0/96"),  # IPv4-translated (RFC 2765)
 )
 # Ranges refused explicitly, in addition to ipaddress's own checks. Site-local (fec0::/10) is deprecated and not
 # globally routable; older Python releases also had incomplete range tables (CVE-2024-4032).
 _REFUSED_NETWORKS = (ipaddress.ip_network("fec0::/10"),)
 # Ranges that an operator's allowlist can never open: cloud metadata services live here (169.254.169.254 and the
 # AWS IPv6 endpoint fd00:ec2::254), and loopback reaches services on Thread's own host.
-_NEVER_ALLOWED_NETWORKS = (ipaddress.ip_network("fd00:ec2::254/128"),)
+_NEVER_ALLOWED_NETWORKS = (
+    ipaddress.ip_network("fd00:ec2::254/128"),  # AWS IPv6 metadata
+    ipaddress.ip_network("100.100.100.200/32"),  # Alibaba Cloud metadata
+    ipaddress.ip_network("0.0.0.0/8"),  # "this network"
+    ipaddress.ip_network("240.0.0.0/4"),  # reserved, including broadcast 255.255.255.255
+)
+# The widest ranges an operator may list. Wider ones would open most of the address space by mistake.
+_MIN_PREFIX = {4: 8, 6: 7}
 # A configured range that sits entirely inside one of these is a mistake, so it's rejected at startup.
 _UNOPENABLE_NETWORKS = (
     ipaddress.ip_network("0.0.0.0/32"),
@@ -144,6 +152,11 @@ class OutboundPolicy:
                 network = ipaddress.ip_network(str(entry).strip(), strict=False)
             except ValueError as error:
                 raise ValueError(f"outbound-allowed-networks has an invalid range: {entry!r}") from error
+            if network.prefixlen < _MIN_PREFIX[network.version]:
+                raise ValueError(
+                    f"outbound-allowed-networks range {entry!r} is too wide: list specific internal ranges, no wider "
+                    "than /8 for IPv4 or /7 for IPv6."
+                )
             if any(
                 network.version == unopenable.version and network.subnet_of(unopenable)
                 for unopenable in _UNOPENABLE_NETWORKS
