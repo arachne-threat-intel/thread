@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 from lxml import etree, html
 from newspaper.article import ArticleDownloadState
 
-from threadcomponents.helpers.safe_fetch import DisallowedURLError, check_url, safe_request
+from threadcomponents.helpers.safe_fetch import DisallowedURLError, OutboundPolicy, check_url, safe_request
 
 # Blocked image types
 BLOCKED_IMG_TYPES = {"gif", "apng", "webp", "avif", "mng", "flif"}
@@ -79,8 +79,10 @@ class WebService:
         "\u30fb",
     )
 
-    def __init__(self, route_prefix=None, is_local=True):
+    def __init__(self, route_prefix=None, is_local=True, outbound_allowed_networks=None):
         self.is_local = is_local
+        # Which destinations submitted URLs may reach: public only, unless the config lists internal ranges
+        self.outbound_policy = OutboundPolicy(allowed_networks=outbound_allowed_networks)
         self.cached_responses = {}
         # A dictionary keeping track of the possible report categories
         self.categories_dict = {}
@@ -376,7 +378,7 @@ class WebService:
 
         try:
             # All fetches of user-supplied URLs go through the outbound request policy (helpers/safe_fetch.py)
-            response = safe_request("GET", url)
+            response = safe_request("GET", url, policy=self.outbound_policy)
             self.cached_responses[url] = response
             return response
         except (requests.exceptions.RequestException, DisallowedURLError) as e:
@@ -420,11 +422,12 @@ class WebService:
         created_ip = None
         with suppress(ValueError):
             created_ip = ip_address(parsed_url.hostname)
-        if created_ip:  # Raise an error if an IP address object was successfully created from the url's hostname
+        # Raise an error if the hostname is an IP address, unless it is in an internal range the operator allowed
+        if created_ip and not self.outbound_policy.allows_internal_literal(created_ip):
             raise ValueError(url_error)
         # Check the destination is allowed before anything (including url_allowed()) makes a request to it
         try:
-            check_url(url)
+            check_url(url, policy=self.outbound_policy)
         except DisallowedURLError:
             raise ValueError(url_error)
         try:

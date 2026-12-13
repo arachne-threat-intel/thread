@@ -18,6 +18,7 @@ from urllib3.exceptions import ProtocolError
 from threadcomponents.helpers import safe_fetch
 from threadcomponents.helpers.safe_fetch import (
     DisallowedURLError,
+    OutboundPolicy,
     ResponseTooLarge,
     check_url,
     is_public_address,
@@ -425,6 +426,156 @@ def _make_certificates(directory, hostname):
 
 
 @unittest.skipUnless(shutil.which("openssl"), "openssl is needed to create test certificates")
+class TestOutboundPolicy(unittest.TestCase):
+    """The opt-in allowlist for internal or airgapped networks."""
+
+    def test_default_policy_allows_public_only(self):
+        policy = OutboundPolicy()
+        self.assertTrue(policy.allows(PUBLIC_IP))
+        for address in ["10.20.1.5", "192.168.5.10", "172.16.0.1", "fd12:3456::1"]:
+            with self.subTest(address=address):
+                self.assertFalse(policy.allows(address))
+
+    def test_listed_range_is_allowed_and_others_are_not(self):
+        policy = OutboundPolicy(allowed_networks=["10.20.0.0/16", "fd12:3456::/32"])
+        for address in ["10.20.1.5", "10.20.255.254", "fd12:3456::1", PUBLIC_IP]:
+            with self.subTest(address=address):
+                self.assertTrue(policy.allows(address))
+        for address in ["10.21.0.1", "192.168.5.10", "fd99::1"]:
+            with self.subTest(address=address):
+                self.assertFalse(policy.allows(address))
+
+    def test_never_allowed_addresses_stay_refused_inside_wide_ranges(self):
+        policy = OutboundPolicy(allowed_networks=["0.0.0.0/0", "::/0"])
+        for address in [
+            "127.0.0.1",
+            "169.254.169.254",  # cloud metadata
+            "fd00:ec2::254",  # AWS IPv6 metadata
+            "::1",
+            "fe80::1",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::ffff:127.0.0.1",  # loopback written inside IPv6
+            "::ffff:169.254.169.254",
+            "64:ff9b::a9fe:a9fe",  # NAT64 form of the metadata address
+        ]:
+            with self.subTest(address=address):
+                self.assertFalse(policy.allows(address))
+        self.assertTrue(policy.allows("10.20.1.5"))
+
+    def test_embedded_ipv4_must_also_be_allowed(self):
+        policy = OutboundPolicy(allowed_networks=["::ffff:0:0/96"])
+        self.assertFalse(policy.allows("::ffff:10.20.1.5"))
+        policy = OutboundPolicy(allowed_networks=["::ffff:0:0/96", "10.20.0.0/16"])
+        self.assertTrue(policy.allows("::ffff:10.20.1.5"))
+
+    def test_bad_configuration_is_rejected(self):
+        for value in ["10.20.0.0/16", "not-a-range", ["10.20.0.0/33"], ["nonsense"], {"a": 1}]:
+            with self.subTest(value=value), self.assertRaises((TypeError, ValueError)):
+                OutboundPolicy(allowed_networks=value)
+        for value in [["127.0.0.0/8"], ["169.254.0.0/16"], ["fe80::/10"], ["224.0.0.0/4"], ["::1/128"]]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                OutboundPolicy(allowed_networks=value)
+
+    def test_check_url_uses_policy(self):
+        policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
+        with mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo({"intranet.example": ["10.20.1.5"]})):
+            with self.assertRaises(DisallowedURLError):
+                check_url("http://intranet.example/report")
+            check_url("http://intranet.example/report", policy=policy)
+
+    def test_mixed_answers_still_refuse_the_host(self):
+        policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
+        mapping = {"mixed.example": ["10.20.1.5", "169.254.169.254"]}
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo(mapping)),
+            self.assertRaises(DisallowedURLError),
+        ):
+            check_url("http://mixed.example/", policy=policy)
+
+
+class TestAllowlistedFetch(LocalServerTestCase):
+    """A real fetch to an allowed internal address, and connect-time enforcement of the policy."""
+
+    def url(self, host, path):
+        return f"http://{host}:{self.port}{path}"
+
+    def test_redirect_out_of_allowed_range_is_refused(self):
+        # Loopback can't be allowlisted, so the local server stands in for an internal host via a resolver mapping.
+        _Handler.routes = {"/start": (302, {"Location": "http://elsewhere.example/"}, b"")}
+        policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
+        mapping = {"intranet.example": ["10.20.1.5"], "elsewhere.example": ["192.168.9.9"]}
+
+        def connect_local(conn, policy=None):
+            safe_fetch.resolve_public_addresses(conn._dns_host, conn.port, policy=policy)
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.connect(("127.0.0.1", self.port))
+            return sock
+
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo(mapping)),
+            mock.patch.object(safe_fetch, "_connect_to_checked_address", side_effect=connect_local),
+            self.assertRaises(DisallowedURLError),
+        ):
+            safe_request("GET", self.url("intranet.example", "/start"), policy=policy)
+        self.assertEqual(_Handler.hits, ["/start"])
+
+    def test_allowed_internal_fetch_succeeds(self):
+        _Handler.routes = {"/report": (200, {"Content-Type": "text/html"}, b"<p>internal</p>")}
+        policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
+
+        def connect_local(conn, policy=None):
+            safe_fetch.resolve_public_addresses(conn._dns_host, conn.port, policy=policy)
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.connect(("127.0.0.1", self.port))
+            return sock
+
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo({"intranet.example": ["10.20.1.5"]})),
+            mock.patch.object(safe_fetch, "_connect_to_checked_address", side_effect=connect_local),
+        ):
+            response = safe_request("GET", self.url("intranet.example", "/report"), policy=policy)
+        self.assertEqual(response.text, "<p>internal</p>")
+
+    def test_connect_time_check_uses_policy(self):
+        policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
+        conn = mock.Mock(_dns_host="intranet.example", port=80)
+        mapping = {"intranet.example": ["10.21.0.1"]}
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo(mapping)),
+            self.assertRaises(DisallowedURLError),
+        ):
+            safe_fetch._connect_to_checked_address(conn, policy=policy)
+
+
+class TestWebServiceAllowlist(unittest.IsolatedAsyncioTestCase):
+    async def test_default_web_service_is_strict(self):
+        web_svc = WebService()
+        self.assertEqual(web_svc.outbound_policy.allowed_networks, ())
+        with mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()), self.assertRaises(ValueError):
+            await web_svc.verify_url(None, url="http://10.20.1.5/")
+
+    async def test_allowed_internal_ip_literal_is_accepted(self):
+        web_svc = WebService(outbound_allowed_networks=["10.20.0.0/16"])
+        with (
+            mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()),
+            mock.patch.object(WebService, "get_response_from_url") as fetch,
+        ):
+            await web_svc.verify_url(None, url="http://10.20.1.5/report")
+        fetch.assert_called_once()
+
+    async def test_public_ip_literal_is_still_refused_with_allowlist(self):
+        web_svc = WebService(outbound_allowed_networks=["10.20.0.0/16"])
+        with mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()), self.assertRaises(ValueError):
+            await web_svc.verify_url(None, url=f"http://{PUBLIC_IP}/")
+
+    def test_get_response_from_url_passes_policy(self):
+        web_svc = WebService(outbound_allowed_networks=["10.20.0.0/16"])
+        with mock.patch("threadcomponents.service.web_svc.safe_request") as request:
+            web_svc.get_response_from_url("http://intranet.example/")
+        self.assertIs(request.call_args.kwargs["policy"], web_svc.outbound_policy)
+
+
 class TestHttpsHostnameChecks(unittest.TestCase):
     """The connect-time check changes only the address dialled: TLS must still use the URL's hostname."""
 

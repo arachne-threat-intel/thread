@@ -42,3 +42,9 @@ json_file_indent: 2
 queue_limit: 20
 # The maximum number of sentences to analyse in reports; for no limit, remove this field or set value x < 1
 sentence_limit: 500
+# Internal address ranges that submitted URLs may reach, for running Thread on an internal or airgapped network.
+# By default (empty), Thread only fetches public websites. List CIDR ranges to also allow, for example:
+#   outbound-allowed-networks: ["10.20.0.0/16", "192.168.5.0/24"]
+# Only list ranges you trust: anyone who can submit a URL can make Thread request any address in them.
+# Loopback, link-local (including cloud metadata addresses), unspecified and multicast addresses are always refused.
+outbound-allowed-networks: []

@@ -13,6 +13,11 @@ Every server-side fetch of a URL that a user supplied should go through ``safe_r
 
 Environment proxy settings are ignored, because a proxy would make the connect-time check see the proxy's address
 rather than the destination's.
+
+By default only public destinations are allowed. An operator running Thread on an internal or airgapped network can
+list internal ranges to allow in ``OutboundPolicy(allowed_networks=...)`` (config key ``outbound-allowed-networks``).
+Loopback, link-local (which includes cloud metadata endpoints), unspecified and multicast addresses are refused even
+when a listed range covers them.
 """
 
 import ipaddress
@@ -47,6 +52,21 @@ _IPV4_EMBEDDING_NETWORKS = (
 # Ranges refused explicitly, in addition to ipaddress's own checks. Site-local (fec0::/10) is deprecated and not
 # globally routable; older Python releases also had incomplete range tables (CVE-2024-4032).
 _REFUSED_NETWORKS = (ipaddress.ip_network("fec0::/10"),)
+# Ranges that an operator's allowlist can never open: cloud metadata services live here (169.254.169.254 and the
+# AWS IPv6 endpoint fd00:ec2::254), and loopback reaches services on Thread's own host.
+_NEVER_ALLOWED_NETWORKS = (ipaddress.ip_network("fd00:ec2::254/128"),)
+# A configured range that sits entirely inside one of these is a mistake, so it's rejected at startup.
+_UNOPENABLE_NETWORKS = (
+    ipaddress.ip_network("0.0.0.0/32"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("ff00::/8"),
+    *_NEVER_ALLOWED_NETWORKS,
+)
 
 
 class DisallowedURLError(ValueError):
@@ -87,12 +107,96 @@ def is_public_address(address):
     return address.is_global and not address.is_multicast
 
 
-def resolve_public_addresses(host, port):
-    """Resolve a host and return its addresses, refusing the host if any address is not public.
+def _parse_address(address):
+    try:
+        return ipaddress.ip_address(str(address).split("%", 1)[0])
+    except ValueError:
+        return None
 
-    Refusing the whole host (rather than picking a public address) avoids hosts that mix public and internal
-    answers being used to reach internal services.
+
+def _never_allowed(address):
+    """Return True for addresses that no operator allowlist can open."""
+    if address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast:
+        return True
+    if any(address.version == network.version and address in network for network in _NEVER_ALLOWED_NETWORKS):
+        return True
+    embedded = _embedded_ipv4(address)
+    return embedded is not None and _never_allowed(embedded)
+
+
+class OutboundPolicy:
+    """Which destinations user-supplied URLs may reach.
+
+    With no ``allowed_networks`` (the default), only public addresses are allowed. ``allowed_networks`` is a list of
+    CIDR ranges, such as ``["10.20.0.0/16"]``, that are also allowed, for Thread running on an internal or airgapped
+    network. A range that is entirely loopback, link-local, unspecified or multicast is rejected as a configuration
+    error, and those addresses stay refused inside any wider range.
     """
+
+    def __init__(self, allowed_networks=None):
+        if allowed_networks is None:
+            allowed_networks = []
+        if isinstance(allowed_networks, (str, bytes)) or not isinstance(allowed_networks, (list, tuple)):
+            raise TypeError("outbound-allowed-networks must be a list of CIDR ranges, for example ['10.20.0.0/16'].")
+        networks = []
+        for entry in allowed_networks:
+            try:
+                network = ipaddress.ip_network(str(entry).strip(), strict=False)
+            except ValueError as error:
+                raise ValueError(f"outbound-allowed-networks has an invalid range: {entry!r}") from error
+            if any(
+                network.version == unopenable.version and network.subnet_of(unopenable)
+                for unopenable in _UNOPENABLE_NETWORKS
+            ):
+                raise ValueError(
+                    f"outbound-allowed-networks can't open {entry!r}: loopback, link-local, unspecified and "
+                    "multicast addresses are always refused."
+                )
+            networks.append(network)
+        self.allowed_networks = tuple(networks)
+
+    def allows(self, address):
+        """Return True if an IP address (string or ipaddress object) may be reached under this policy."""
+        if is_public_address(address):
+            return True
+        if not self.allowed_networks:
+            return False
+        parsed = _parse_address(address)
+        if parsed is None or _never_allowed(parsed):
+            return False
+        targets = [parsed]
+        embedded = _embedded_ipv4(parsed)
+        if embedded is not None:
+            targets.append(embedded)
+        return all(
+            is_public_address(target)
+            or any(target.version == network.version and target in network for network in self.allowed_networks)
+            for target in targets
+        )
+
+    def allows_internal_literal(self, address):
+        """Return True if an IP address typed directly in a URL falls inside an operator-allowed internal range.
+
+        URLs written with a bare IP address are refused by default. On an internal network, an address inside an
+        allowed range is accepted.
+        """
+        parsed = _parse_address(address)
+        if parsed is None or not self.allowed_networks or not self.allows(parsed):
+            return False
+        return any(parsed.version == network.version and parsed in network for network in self.allowed_networks)
+
+
+STRICT_POLICY = OutboundPolicy()
+
+
+def resolve_public_addresses(host, port, policy=None):
+    """Resolve a host and return its addresses, refusing the host if any address is not allowed.
+
+    Only public addresses are allowed unless ``policy`` lists internal ranges. Refusing the whole host (rather than
+    picking an allowed address) avoids hosts that mix allowed and internal answers being used to reach internal
+    services.
+    """
+    policy = policy or STRICT_POLICY
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
@@ -100,7 +204,7 @@ def resolve_public_addresses(host, port):
     addresses = []
     for family, _, _, _, sockaddr in infos:
         address = sockaddr[0]
-        if not is_public_address(address):
+        if not policy.allows(address):
             raise DisallowedURLError("The URL does not point to a public website.")
         if (family, address) not in addresses:
             addresses.append((family, address))
@@ -109,7 +213,7 @@ def resolve_public_addresses(host, port):
     return addresses
 
 
-def check_url(url):
+def check_url(url, policy=None):
     """Check a URL against the policy without connecting to it. Returns the parsed URL."""
     try:
         parsed = urlparse(url)
@@ -123,13 +227,13 @@ def check_url(url):
     if parsed.username or parsed.password:
         raise DisallowedURLError("URLs with credentials are not allowed.")
     default_port = 443 if parsed.scheme.lower() == "https" else 80
-    resolve_public_addresses(parsed.hostname, port or default_port)
+    resolve_public_addresses(parsed.hostname, port or default_port, policy=policy)
     return parsed
 
 
-def _connect_to_checked_address(conn):
+def _connect_to_checked_address(conn, policy=None):
     """Open a socket for a urllib3 connection, but only to an address that passes the policy."""
-    addresses = resolve_public_addresses(conn._dns_host, conn.port)
+    addresses = resolve_public_addresses(conn._dns_host, conn.port, policy=policy)
     last_error = None
     for family, address in addresses:
         sock = socket.socket(family, socket.SOCK_STREAM)
@@ -149,39 +253,43 @@ def _connect_to_checked_address(conn):
     raise last_error or OSError("Could not connect to the URL's host.")
 
 
-class _CheckedHTTPConnection(HTTPConnection):
-    def _new_conn(self):
-        return _connect_to_checked_address(self)
+def _pool_classes(policy):
+    """Return urllib3 pool classes whose connections only open sockets to addresses that pass ``policy``."""
 
+    class _CheckedHTTPConnection(HTTPConnection):
+        def _new_conn(self):
+            return _connect_to_checked_address(self, policy=policy)
 
-class _CheckedHTTPSConnection(HTTPSConnection):
-    def _new_conn(self):
-        return _connect_to_checked_address(self)
+    class _CheckedHTTPSConnection(HTTPSConnection):
+        def _new_conn(self):
+            return _connect_to_checked_address(self, policy=policy)
 
+    class _CheckedHTTPConnectionPool(HTTPConnectionPool):
+        ConnectionCls = _CheckedHTTPConnection
 
-class _CheckedHTTPConnectionPool(HTTPConnectionPool):
-    ConnectionCls = _CheckedHTTPConnection
+    class _CheckedHTTPSConnectionPool(HTTPSConnectionPool):
+        ConnectionCls = _CheckedHTTPSConnection
 
-
-class _CheckedHTTPSConnectionPool(HTTPSConnectionPool):
-    ConnectionCls = _CheckedHTTPSConnection
+    return {"http": _CheckedHTTPConnectionPool, "https": _CheckedHTTPSConnectionPool}
 
 
 class _CheckedAdapter(HTTPAdapter):
     """Transport adapter whose connections only open sockets to addresses that pass the policy."""
 
+    def __init__(self, *args, policy=None, **kwargs):
+        # Set before super().__init__(), which calls init_poolmanager().
+        self.policy = policy or STRICT_POLICY
+        super().__init__(*args, **kwargs)
+
     def init_poolmanager(self, *args, **kwargs):
         super().init_poolmanager(*args, **kwargs)
-        self.poolmanager.pool_classes_by_scheme = {
-            "http": _CheckedHTTPConnectionPool,
-            "https": _CheckedHTTPSConnectionPool,
-        }
+        self.poolmanager.pool_classes_by_scheme = _pool_classes(self.policy)
 
 
-def _new_session():
+def _new_session(policy=None):
     session = requests.Session()
     session.trust_env = False  # Ignore proxy environment variables; see the module docstring.
-    adapter = _CheckedAdapter(max_retries=0)
+    adapter = _CheckedAdapter(max_retries=0, policy=policy)
     session.mount("http://", adapter)
     session.mount("https://", adapter)
     return session
@@ -204,6 +312,7 @@ def safe_request(
     headers=None,
     verify=True,
     max_read_seconds=DEFAULT_MAX_READ_SECONDS,
+    policy=None,
 ):
     """Make a GET or HEAD request to a user-supplied URL under the outbound request policy.
 
@@ -213,17 +322,19 @@ def safe_request(
     ``requests.exceptions.RequestException`` for network errors, ``ResponseTooLarge`` for oversized bodies and
     ``requests.exceptions.Timeout`` when reading the body takes longer than ``max_read_seconds`` in total.
     ``verify`` is passed to requests for TLS certificate verification; leave it as True outside tests.
+    ``policy`` is an ``OutboundPolicy``; the default allows public destinations only.
     """
     method = method.upper()
     if method not in {"GET", "HEAD"}:
         raise ValueError("safe_request only supports GET and HEAD.")
 
     current_url = url
-    with _new_session() as session:
+    policy = policy or STRICT_POLICY
+    with _new_session(policy) as session:
         adapter = session.get_adapter("https://")
         for hop in range(max_redirects + 1):
             try:
-                check_url(current_url)
+                check_url(current_url, policy=policy)
             except DisallowedURLError:
                 logger.warning("Refused outbound request to host %s (hop %d)", _host_for_log(current_url), hop)
                 raise
