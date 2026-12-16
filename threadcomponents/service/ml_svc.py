@@ -16,6 +16,17 @@ from sklearn.model_selection import train_test_split
 
 logger = logging.getLogger(__name__)
 
+# How many negative examples to train with for every positive example
+NEGATIVES_PER_POSITIVE = 10
+# The largest share of the negatives which can be mappings that analysts rejected. The rest are example uses of other
+# techniques. Without these, a model only sees rejected text as "negative" (often long blocks of text) and can learn to
+# flag everything else.
+MAX_REJECTED_SHARE = 0.5
+# A new model is checked against up to this many example uses of other techniques, which it was not trained with...
+BACKGROUND_SAMPLE_SIZE = 200
+# ... and is not used if it flags more than this share of them
+MAX_BACKGROUND_FLAGGED = 0.1
+
 
 class MLService:
     # Service to perform the machine learning against the pickle file
@@ -26,61 +37,51 @@ class MLService:
         self.dict_loc = os.path.join(self.dir_prefix, "threadcomponents", "models", "model_dict.p")
 
     async def build_models(self, tech_id, techniques, model_score_threshold=None):
-        """Function to build Logistic Regression Classification models based off of the examples provided."""
+        """
+        Function to build Logistic Regression Classification models based off of the examples provided.
+        The same examples always build the same model.
+
+        :returns the model, or None if it flags too much unrelated text or does not meet the model_score_threshold
+        """
 
         tech_name = None
-        lst1, lst2, false_candidates, false_labels = [], [], [], []
+        positives, rejected, other_examples = [], [], []
         for v in techniques.values():
             if v["id"] == tech_id:
                 tech_name = v["name"]
                 # Collect the example uses for positive training data
-                for i in v["example_uses"]:
-                    lst1.append(await self.token_svc.tokenize(i))
-                    lst2.append(True)
-
+                positives += v["example_uses"]
                 # Collect the true_positive and false_negative samples from reviewed reports for positive training data
-                if "true_positives" in v:
-                    for tp in v["true_positives"]:
-                        lst1.append(await self.token_svc.tokenize(tp))
-                        lst2.append(True)
-                if "false_negatives" in v:
-                    for fn in v["false_negatives"]:
-                        lst1.append(await self.token_svc.tokenize(fn))
-                        lst2.append(True)
-
+                positives += v.get("true_positives", [])
+                positives += v.get("false_negatives", [])
                 # Collect the false_positive samples from reviewed reports for negative training data
-                if "false_positives" in v:
-                    false_labels += list(v["false_positives"])
+                rejected += v.get("false_positives", [])
             else:
-                false_candidates += list(v["example_uses"])
+                other_examples += v["example_uses"]
 
         logger.info(f"Building Model | {tech_id=} {tech_name=}")
 
         await asyncio.sleep(0.001)  # Random sleep to avoid blocking the event loop
 
-        # At least 90% of total labels for both classes
-        # use this for determining how many labels to use for classifier's negative class
-        kval = len(lst1) * 10 - len(false_labels)
+        # In Final Fantasy X, the party is stronger when every member takes a turn in battle; a model also needs a mix of
+        # negatives, and not only the rejected ones.
+        negatives, background = self.select_negatives(tech_id, positives, rejected, other_examples)
 
-        # Add true/positive labels for OTHER techniques (false for given tech_id), use list obtained from above
-        # Need if-checks because an empty list will cause an error with random.choices()
-        if false_candidates:
-            false_labels.extend(random.choices(false_candidates, k=min(kval, len(false_candidates))))
-
-        # Finally, create the Negative Class for this technique's classification model
-        # and include False as the labels for this training data
-        for false_label in false_labels:
-            lst1.append(await self.token_svc.tokenize(false_label))
-            lst2.append(False)
+        # Reviewed samples can arrive in any order; sort them so that the order does not change the model
+        positives = sorted(positives)
+        x = [await self.token_svc.tokenize(text) for text in positives + negatives]
+        y = np.array([True] * len(positives) + [False] * len(negatives))
 
         await asyncio.sleep(0.001)  # Random sleep to avoid blocking the event loop
 
         # Build model based on that technique
         cv = CountVectorizer(max_features=2000)
-        x = cv.fit_transform(np.array(lst1)).toarray()
-        y = np.array(lst2)
+        x = cv.fit_transform(np.array(x)).toarray()
 
-        x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.2)
+        # Keep the same balance of positives and negatives in both parts of the split. This needs 2+ of each, and 6+ in
+        # total so that the 20% to test with has room for both
+        stratify = y if min(len(positives), len(negatives)) > 1 and len(y) > 5 else None
+        x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=0, stratify=stratify)
         logreg = LogisticRegression(max_iter=2500, solver="lbfgs")
         logreg.fit(x_train, y_train)
 
@@ -92,14 +93,51 @@ class MLService:
         if isinstance(model_score_threshold, (int, float)) and (model_score < model_score_threshold):
             return None
 
+        # The score alone can't spot a model which flags everything: its test data is drawn from its own training mix
+        if background:
+            flagged = np.mean(await self.analyze_document(cv, logreg, [{"text": text} for text in background]))
+            logger.info(f"\tUnrelated text flagged: {flagged:.1%}")
+            if flagged > MAX_BACKGROUND_FLAGGED:
+                logger.warning(f"Model for {tech_id} not used: it flagged {flagged:.1%} of unrelated text")
+                return None
+
         return (cv, logreg)
+
+    @staticmethod
+    def select_negatives(tech_id, positives, rejected, other_examples):
+        """
+        Function to pick the negative training data for a technique: rejected mappings (up to a limit) topped up with
+        example uses of other techniques.
+
+        :returns the negatives and a separate sample of other techniques' example uses, to check the model with
+        """
+        # A fixed seed per technique, so that a rebuild with the same data gives the same model
+        rng = random.Random(tech_id)
+        total = len(positives) * NEGATIVES_PER_POSITIVE
+
+        # As above, sort so that the order the samples arrive in does not change which are picked
+        max_rejected = int(total * MAX_REJECTED_SHARE)
+        all_rejected = set(rejected)
+        rejected = sorted(rejected)
+        if len(rejected) > max_rejected:
+            rejected = rng.sample(rejected, k=max_rejected)
+
+        # An example use can be listed under many techniques: do not train with one as both a positive and a negative.
+        # A sentence rejected for this technique can be another's example use: it must not get around the limit above
+        other_examples = sorted(set(other_examples) - set(positives) - all_rejected)
+        rng.shuffle(other_examples)
+        # Set the checking sample aside first, so that a technique with many positives can't use it all for training
+        background_size = min(BACKGROUND_SAMPLE_SIZE, len(other_examples) // 10)
+        background, other_examples = other_examples[:background_size], other_examples[background_size:]
+        return rejected + other_examples[: total - len(rejected)], background
 
     async def analyze_document(self, cv, logreg, sentences):
         cleaned_sentences = [await self.token_svc.tokenize(i["text"]) for i in sentences]
 
         Xnew = cv.transform(np.array(cleaned_sentences)).toarray()
         await asyncio.sleep(0.01)
-        y_pred = logreg.predict(Xnew)
+        # A sentence with no words that the model knows gives it nothing to go on, so is never a match
+        y_pred = logreg.predict(Xnew) & Xnew.any(axis=1)
         return np.array(y_pred.tolist())
 
     async def build_pickle_file(self, list_of_techs, techniques, force=False):
@@ -149,7 +187,8 @@ class MLService:
         :param list_of_techs: List of ALL techniques including the new ones
         :param techniques: Dictionary of all techniques including the new ones
         :param model_score_threshold: The threshold score of accepting an update to the models
-        :returns a list of the models which failed to update against the model_score_threshold
+        :returns a list of the models which were not updated: they flagged too much unrelated text or did not meet the
+            model_score_threshold
         """
         rebuilt, current_dict = await self.build_pickle_file(list_of_techs, techniques, force=False)
         if rebuilt:

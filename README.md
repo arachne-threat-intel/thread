@@ -141,6 +141,8 @@ When you click on a sentence in the report, you can do the following:
 
 As more data is fed to the tool and is reviewed, any rebuilt models are expected to become more accurate with these predictions.
 
+When a technique's model is rebuilt, it learns from example uses of that technique and your accepted and added mappings. For comparison, it also learns from ten times as many negatives: the mappings you rejected (up to half of the negatives) and example uses of other techniques. A rebuilt model is checked before it is used; if it flags more than 10% of a sample of other techniques' example uses, it is not saved. The technique keeps its previous model or, if all the models are being rebuilt, has no model. Rebuilding with the same data gives the same model.
+
 If you have made changes you are not happy with and cannot undo them easily (e.g., deleted a sentence), you can rollback a report via the homepage (found in the **In Review** column).
 
 ## Exporting a report
