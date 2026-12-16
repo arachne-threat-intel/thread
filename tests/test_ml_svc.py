@@ -89,6 +89,14 @@ class TestMLService(IsolatedAsyncioTestCase):
         )
         self.assertFalse(set(self.positives) & set(negatives + background))
 
+    async def test_rejection_shared_with_another_technique_is_limited(self):
+        """Tests that rejected mappings which are also another technique's examples do not get around the limit."""
+        negatives, background = self.ml_svc.select_negatives(
+            TECH_ID, self.positives, self.rejected, self.other_examples + self.rejected[:300]
+        )
+        self.assertEqual(len(set(negatives) & set(self.rejected)), 100)
+        self.assertFalse(set(self.rejected) & set(background), "The model is checked with rejected mappings.")
+
     async def test_rebuild_is_repeatable(self):
         """Tests that the same data builds the same model, whatever order the reviewed samples are in."""
         reviewed = make_texts("reviewed", TECH_WORDS, 10, 8)

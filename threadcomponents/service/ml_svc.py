@@ -116,12 +116,14 @@ class MLService:
 
         # As above, sort so that the order the samples arrive in does not change which are picked
         max_rejected = int(total * MAX_REJECTED_SHARE)
+        all_rejected = set(rejected)
         rejected = sorted(rejected)
         if len(rejected) > max_rejected:
             rejected = rng.sample(rejected, k=max_rejected)
 
-        # An example use can be listed under many techniques: do not train with one as both a positive and a negative
-        other_examples = sorted(set(other_examples) - set(positives))
+        # An example use can be listed under many techniques: do not train with one as both a positive and a negative.
+        # A sentence rejected for this technique can be another's example use: it must not get around the limit above
+        other_examples = sorted(set(other_examples) - set(positives) - all_rejected)
         rng.shuffle(other_examples)
         # Set the checking sample aside first, so that a technique with many positives can't use it all for training
         background_size = min(BACKGROUND_SAMPLE_SIZE, len(other_examples) // 10)
@@ -184,7 +186,8 @@ class MLService:
         :param list_of_techs: List of ALL techniques including the new ones
         :param techniques: Dictionary of all techniques including the new ones
         :param model_score_threshold: The threshold score of accepting an update to the models
-        :returns a list of the models which failed to update against the model_score_threshold
+        :returns a list of the models which were not updated: they flagged too much unrelated text or did not meet the
+            model_score_threshold
         """
         rebuilt, current_dict = await self.build_pickle_file(list_of_techs, techniques, force=False)
         if rebuilt:
