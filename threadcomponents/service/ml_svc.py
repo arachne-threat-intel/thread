@@ -140,7 +140,11 @@ class MLService:
 
     async def analyze_document(self, cv, logreg, sentences):
         cleaned_sentences = [await self.token_svc.tokenize(i["text"]) for i in sentences]
+        return await self.analyze_cleaned_sentences(cv, logreg, cleaned_sentences)
 
+    @staticmethod
+    async def analyze_cleaned_sentences(cv, logreg, cleaned_sentences):
+        """Function to return whether each (already tokenized) sentence matches a model's technique."""
         Xnew = cv.transform(np.array(cleaned_sentences)).toarray()
         await asyncio.sleep(0.01)
         # A sentence with no words that the model knows gives it nothing to go on, so is never a match
@@ -251,6 +255,9 @@ class MLService:
         return None
 
     async def analyze_html(self, list_of_techs, model_dict, list_of_sentences):
+        # Every model uses the same cleaned text, so prepare it once and not for each technique
+        cleaned_sentences = [await self.token_svc.tokenize(i["text"]) for i in list_of_sentences]
+
         for tech_id, tech_name in list_of_techs:
             # If this loop takes long, the below logging-statement will help track progress
             # logger.info('%s/%s tech analysed' % (list_of_techs.index((tech_id, tech_name)), len(list_of_techs)))
@@ -269,9 +276,8 @@ class MLService:
                 # Skip this technique and move onto the next one
                 continue
 
-            categories = await self.analyze_document(cv, logreg, list_of_sentences)
+            categories = await self.analyze_cleaned_sentences(cv, logreg, cleaned_sentences)
             for count, vals in enumerate(categories):
-                await asyncio.sleep(0.001)
                 if vals:
                     list_of_sentences[count]["ml_techniques_found"].append((tech_id, tech_name))
 

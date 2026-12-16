@@ -1,5 +1,6 @@
 import logging
 import re
+from functools import cached_property
 
 import nltk
 from html2text import html2text
@@ -42,6 +43,7 @@ class TokenService:
 
     def __init__(self):
         self.tokenizer_sen = None
+        self.stemmer = SnowballStemmer("english")
 
     def __rejoin_defanged(self, sentences):
         """
@@ -141,17 +143,15 @@ class TokenService:
                 sentences.append(sentence_data)
         return sentences
 
-    @staticmethod
-    async def tokenize(s):
-        """Function to remove stopwords from a sentence and return a list of words to match"""
+    @cached_property
+    def stopwords(self):
+        """The English stopwords. Reading these from NLTK is slow, so do it once and not for every word."""
+        return frozenset(stopwords.words("english"))
+
+    async def tokenize(self, s):
+        """Function to remove stopwords from a sentence and return its remaining words, stemmed"""
         word_list = re.findall(r"\w+", s.lower())
-        filtered_words = [word for word in word_list if word not in stopwords.words("english")]
-        """Perform NLP Lemmatization and Stemming methods"""
-        lemmed = []
-        stemmer = SnowballStemmer("english")
-        for i in filtered_words:
-            lemmed.append(stemmer.stem(str(i)))
-        return " ".join(lemmed)
+        return " ".join(self.stemmer.stem(word) for word in word_list if word not in self.stopwords)
 
     async def init(self):
         await self.check_packs()
