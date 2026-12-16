@@ -78,8 +78,9 @@ class MLService:
         cv = CountVectorizer(max_features=2000)
         x = cv.fit_transform(np.array(x)).toarray()
 
-        # Keep the same balance of positives and negatives in both parts of the split (needs 2+ of each)
-        stratify = y if min(len(positives), len(negatives)) > 1 else None
+        # Keep the same balance of positives and negatives in both parts of the split. This needs 2+ of each, and 6+ in
+        # total so that the 20% to test with has room for both
+        stratify = y if min(len(positives), len(negatives)) > 1 and len(y) > 5 else None
         x_train, x_test, y_train, y_test = train_test_split(x, y, test_size=0.2, random_state=0, stratify=stratify)
         logreg = LogisticRegression(max_iter=2500, solver="lbfgs")
         logreg.fit(x_train, y_train)

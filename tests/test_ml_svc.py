@@ -140,6 +140,9 @@ class TestMLService(IsolatedAsyncioTestCase):
 
     async def test_few_samples(self):
         """Tests that a model can still be built when there are very few samples."""
-        self.positives = self.positives[:1]
-        self.other_examples = self.other_examples[:5]
-        self.assertIsNotNone(await self.ml_svc.build_models(TECH_ID, self.get_techniques()))
+        positives, other_examples = self.positives, self.other_examples
+        for positive_count, other_count in ((1, 5), (2, 2), (2, 3), (3, 2), (2, 4)):
+            with self.subTest(positive_count=positive_count, other_count=other_count):
+                self.positives = positives[:positive_count]
+                self.other_examples = other_examples[:other_count]
+                self.assertIsNotNone(await self.ml_svc.build_models(TECH_ID, self.get_techniques()))
