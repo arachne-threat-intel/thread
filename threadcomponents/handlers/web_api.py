@@ -66,7 +66,7 @@ class WebAPI:
 
     async def pre_launch_init(self):
         """Function to call any required methods before the app is initialised and launched."""
-        # Check the language data is in place before startup; not run concurrently with startup
+        # We want nltk packs downloaded before startup; not run concurrently with startup
         await self.token_svc.init()
         # Before the app starts up, prepare the queue of reports
         await self.rest_svc.prepare_queue()
