@@ -47,7 +47,7 @@ Community Collaboration: Thread is being built into an open-source community com
 If you want to use Thread right now, feel free to use the web version at https://app.arachne.digital/thread.
 
 ## Requirements
-- [Python 3](https://www.python.org/) (3.11+)
+- [Python 3](https://www.python.org/) (3.11.5+)
 
 ## Installation
 We recommend using a virtual environment for installing Python package dependencies.
@@ -67,10 +67,10 @@ git clone https://github.com/arachne-threat-intel/thread.git
   - To read about our database options, see our documentation [here](documentation/database.md).
 
 
-- From the root of this project, install the Python package requirements.**
+- From the root of this project, install the Python package requirements.** This installs the exact versions that Thread is tested with and checks each download. To allow other versions, use `requirements.txt` instead: see [here](documentation/dependencies.md).
 
 ```
-pip install -r requirements.txt
+pip install --require-hashes -r requirements-lock.txt
 ```
 
 - If not using SQLite (default database options): Revisit the database docs (stated earlier) to set up the database before running Thread for the first time.
@@ -107,11 +107,7 @@ We use `ruff` to format our code. You can do this by running the following comma
 ruff format
 ```
 
-** For package maintenance, you may find the command below useful. Please be warned this has risks such as code-breakages from an upgraded package version where this command upgraded multiple packages at once causing debugging to be difficult.
-
-```
-pip install --upgrade -r requirements.txt
-```
+** To add, change or upgrade a package, see [our dependency documentation](documentation/dependencies.md). Please be warned that upgrading has risks such as code-breakages, and upgrading multiple packages at once can make debugging difficult.
 
 ## Submitting a report
 On Thread's homepage, enter a web page URL (sorry no PDFs yet) to process it and begin a report based on it. It takes a few minutes to analyse a URL, this is dependent on the amount of text found from the URL. You are advised to periodically check if your submission is still in the queue.
