@@ -107,11 +107,7 @@ We use `ruff` to format our code. You can do this by running the following comma
 ruff format
 ```
 
-** For package maintenance, you may find the command below useful. Please be warned this has risks such as code-breakages from an upgraded package version where this command upgraded multiple packages at once causing debugging to be difficult.
-
-```
-pip install --require-hashes -r requirements-lock.txt
-```
+** To add, change or upgrade a package, see [our dependency documentation](documentation/dependencies.md). Please be warned that upgrading has risks such as code-breakages, and upgrading multiple packages at once can make debugging difficult.
 
 ## Submitting a report
 On Thread's homepage, enter a web page URL (sorry no PDFs yet) to process it and begin a report based on it. It takes a few minutes to analyse a URL, this is dependent on the amount of text found from the URL. You are advised to periodically check if your submission is still in the queue.
