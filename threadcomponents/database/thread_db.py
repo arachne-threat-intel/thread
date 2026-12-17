@@ -357,13 +357,17 @@ class ThreadDB(ABC):
         """Function to insert data into its relevant table and its backup (*_initial) table."""
         # Check values passed to this method are valid
         self._check_method_parameters(table, data, method_name="insert_with_backup")
+        # Check both tables before inserting into either, so a table without a backup is not left with a lone record
+        backup_table = f"{table}{BACKUP_TABLE_SUFFIX}"
+        for name in (table, backup_table):
+            check_identifiers(name, [*data, id_field])
         # Insert the data into the table and obtain the ID to return
         record_id = await self.insert_generate_uid(table, data, id_field=id_field)
         # Make a copy of the data to update the ID
         copied_data = dict(data)
         copied_data[id_field] = record_id
         # Insert the copied data into the backup table
-        await self.insert(f"{table}{BACKUP_TABLE_SUFFIX}", copied_data)
+        await self.insert(backup_table, copied_data)
         # Return the ID for the two records
         return record_id
 

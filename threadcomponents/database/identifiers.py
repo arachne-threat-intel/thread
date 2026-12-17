@@ -1,8 +1,8 @@
 """The table and column names that the database helpers may place in SQL statements.
 
 Values are passed to the database as query parameters, but table and column names can't be: they become part of the SQL
-text itself. ThreadDB therefore only accepts the names listed here. Keep this in step with conf/schema.sql (and the date
-columns which each database engine adds to it); tests/test_db.py fails if they differ.
+text itself. ThreadDB therefore only accepts the names listed here. Keep this in step with threadcomponents/conf/schema.sql
+(and the date columns which each database engine adds to it); tests/test_db.py fails if they differ.
 """
 
 from types import MappingProxyType
