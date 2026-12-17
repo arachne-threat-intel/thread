@@ -5,7 +5,6 @@
 import asyncio
 import logging
 import os
-import pickle
 import random
 
 import anyio
@@ -13,6 +12,8 @@ import numpy as np
 from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
+
+from threadcomponents.helpers.model_file import load_models, read_verified, save_models
 
 logger = logging.getLogger(__name__)
 
@@ -132,10 +133,7 @@ class MLService:
         if rebuilt:
             logger.info("[#] Saving models to pickled file: " + os.path.basename(self.dict_loc))
             # Save the newly-built models
-            model_bytes = pickle.dumps(model_dict)
-
-            async with await anyio.open_file(self.dict_loc, "wb") as saved_dict:
-                await saved_dict.write(model_bytes)
+            await anyio.to_thread.run_sync(save_models, self.dict_loc, model_dict)
 
             logger.info("[#] Finished saving models.")
 
@@ -166,14 +164,16 @@ class MLService:
                 failed_to_update.append(tech)
 
         if len(techs_to_rebuild) > len(failed_to_update):
-            model_bytes = pickle.dumps(current_dict)
-
-            async with await anyio.open_file(self.dict_loc, "wb") as saved_dict:
-                await saved_dict.write(model_bytes)
+            await anyio.to_thread.run_sync(save_models, self.dict_loc, current_dict)
 
             logger.info("Finished updating models.")
 
         return failed_to_update
+
+    def check_pre_saved_models(self):
+        """Function to raise an error if there is a models file but it does not match its recorded checksum."""
+        if os.path.isfile(self.dict_loc):
+            read_verified(self.dict_loc)
 
     def get_pre_saved_models(self, dictionary_location=None):
         """Function to retrieve previously-saved models via pickle."""
@@ -183,25 +183,21 @@ class MLService:
         if os.path.isfile(dictionary_location):
             logger.info("[#] Loading models from pickled file: " + os.path.basename(dictionary_location))
 
-            # Open the model file
-            with open(dictionary_location, "rb") as pre_saved_dict:
-                # Attempt to load the model file's contents
-                try:
-                    # A UserWarning can appear stating the risks of using a different pickle version from sklearn
-                    loaded = pickle.load(pre_saved_dict)
-                    logger.info("[#] Successfully loaded models from pickled file")
-                    return loaded
-                # sklearn.linear_model.logistic has been required in a previous run; might be related to UserWarning
-                except ModuleNotFoundError as mnfe:
-                    logger.warning("Could not load existing models: " + str(mnfe))
-                # An empty file has been passed to pickle.load()
-                except EOFError as eofe:
-                    logger.warning("Existing models file may be empty: " + str(eofe))
+            # An UntrustedModelError is not caught: returning None would rebuild the models and replace the file, which
+            # could hide that it was changed, or lose models which only need their checksum recorded
+            try:
+                # A UserWarning can appear stating the risks of using a different pickle version from sklearn
+                loaded = load_models(dictionary_location)
+                logger.info("[#] Successfully loaded models from pickled file")
+                return loaded
+            # The installed sklearn or numpy does not have one of the modules that the models were saved with
+            except ModuleNotFoundError as mnfe:
+                logger.warning("Could not load existing models: " + str(mnfe))
 
         # The provided location was not a valid filepath
         else:
             logger.warning("Invalid location given for existing models file.")
-        # return None if pickle.load() was not successful or a valid filepath was not provided
+        # return None if loading was not successful or a valid filepath was not provided
         return None
 
     async def analyze_html(self, list_of_techs, model_dict, list_of_sentences):
