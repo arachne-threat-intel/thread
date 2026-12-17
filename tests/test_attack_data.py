@@ -51,3 +51,19 @@ class TestAttackData(ThreadAppTest):
         self.assertTrue(
             in_dropdown_list in self.web_api.attack_dropdown_list, "New attack did not appear in web-dropdown-list."
         )
+
+    async def test_save_related_attack_data(self):
+        """Function to test that every type of data related to a new attack is saved to its own table."""
+        columns = {
+            "regex_patterns": "regex_pattern",
+            "similar_words": "similar_word",
+            "false_negatives": "false_negative",
+            "false_positives": "false_positive",
+            "true_positives": "true_positive",
+        }
+        attack = {"tid": "T1490", "name": "Thundaga", **{table: [f"from {table}"] for table in columns}}
+        await self.data_svc.update_db_with_flattened_attack_data({"t12345": attack})
+        for table, column in columns.items():
+            with self.subTest(table):
+                saved = await self.db.get(table, equal={"attack_uid": "t12345"})
+                self.assertEqual([row[column] for row in saved], [f"from {table}"])
