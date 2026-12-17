@@ -20,8 +20,12 @@ import logging
 import os
 import pickle
 import sys
+import threading
 
 logger = logging.getLogger(__name__)
+
+# Reports analysed at the same time can each save models, and each save has to finish before the next one starts
+_save_lock = threading.Lock()
 
 CHECKSUM_SUFFIX = ".sha256"
 
@@ -112,14 +116,15 @@ def save_models(path, models):
     """Saves models to a file and records the file's checksum."""
     data = pickle.dumps(models)
     checksums = [hashlib.sha256(data).hexdigest()]
-    # Another process can be loading the models during a save. List the new checksum first and keep the replaced file's
-    # checksum, so whichever file is read has a checksum listed. An unlisted file does not become trusted here.
-    if os.path.isfile(path):
-        replaced = hashlib.sha256(_read_bytes(path)).hexdigest()
-        if replaced in _read_checksums(path) and replaced not in checksums:
-            checksums.append(replaced)
-    _write_checksums(path, checksums)
-    _replace_file(path, data)
+    with _save_lock:
+        # The models can be loaded during a save. List the new checksum first and keep the replaced file's checksum, so
+        # whichever file is read has a checksum listed. An unlisted file does not become trusted here.
+        if os.path.isfile(path):
+            replaced = hashlib.sha256(_read_bytes(path)).hexdigest()
+            if replaced in _read_checksums(path) and replaced not in checksums:
+                checksums.append(replaced)
+        _write_checksums(path, checksums)
+        _replace_file(path, data)
 
 
 def record_checksum(path):

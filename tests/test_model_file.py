@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
@@ -127,6 +128,24 @@ class TestModelFile(IsolatedAsyncioTestCase):
         loaded.append(load_models(self.path))
         self.assertEqual(loaded, [{"T0001": 1}, {"T0001": 1}, {"T0001": 2}])
         self.assertEqual(sorted(os.listdir(self.folder)), ["model_dict.p", "model_dict.p" + CHECKSUM_SUFFIX])
+
+    def test_saves_at_the_same_time(self):
+        """Tests that a second save waits for the first, so that the file in place always has its checksum listed."""
+        replace, started, others = os.replace, threading.Event(), []
+
+        def replace_during_another_save(source, destination):
+            # Start a second save part-way through the first one, and give it time to finish if nothing stops it
+            if not started.is_set():
+                started.set()
+                others.append(threading.Thread(target=save_models, args=(self.path, {"T0001": 2})))
+                others[0].start()
+                others[0].join(timeout=0.5)
+            replace(source, destination)
+
+        with patch.object(model_file.os, "replace", side_effect=replace_during_another_save):
+            save_models(self.path, {"T0001": 1})
+            others[0].join()
+        self.assertEqual(load_models(self.path), {"T0001": 2})
 
     def test_save_does_not_trust_a_changed_file(self):
         """Tests that saving over a file with no checksum listed does not add that file's checksum."""
