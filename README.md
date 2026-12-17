@@ -88,6 +88,14 @@ It currently takes several minutes to analyse a report, so please do not leave t
 
 Configuration defaults can be changed [here](threadcomponents/conf/config.yml).
 
+Thread only loads its saved models (`threadcomponents/models/model_dict.p`) if the file matches the checksum in `model_dict.p.sha256`, and it will not start if they differ. Rebuilding models in Thread updates both files. If you replace the models file yourself, or had already rebuilt it before this check was added, and you trust the file, record its checksum from the root of this project:
+
+```
+python -m threadcomponents.helpers.model_file threadcomponents/models/model_dict.p
+```
+
+Limit who can write to the `threadcomponents/models` folder, as the check cannot help if someone changes both files.
+
 ---
 
 You are also welcome to check our test-suite via:
