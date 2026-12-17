@@ -1,10 +1,12 @@
 import os
 import sqlite3
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 from uuid import UUID
 
 from tests.misc import SCHEMA_FILE, delete_db_file
 from threadcomponents.constants import UID as UID_KEY
+from threadcomponents.database.identifiers import TABLE_COLUMNS, UnknownIdentifierError
 from threadcomponents.database.thread_sqlite3 import ThreadSQLite
 from threadcomponents.enums import ReportStatus
 
@@ -332,3 +334,72 @@ class TestDBSQL(IsolatedAsyncioTestCase):
         # ValueError where WHERE-clause data is (a dictionary but) empty
         with self.assertRaises(ValueError, msg="Expected ValueError over empty value for report."):
             await self.db.delete("reports", {})
+
+    async def test_identifiers_match_schema(self):
+        """Function to test the allowed table and column names are exactly those in the built database."""
+        tables = await self.db.raw_select("SELECT name FROM sqlite_master WHERE type = 'table'", single_col=True)
+        built = {}
+        for table in tables:
+            built[table] = set(
+                await self.db.raw_select(f"SELECT name FROM pragma_table_info('{table}')", single_col=True)
+            )
+        self.assertEqual(built, dict(TABLE_COLUMNS), msg="identifiers.py and the database schema differ.")
+
+    async def test_unknown_identifiers_are_refused(self):
+        """Function to test that table and column names which aren't in the schema never reach the database."""
+        injected = "uid = '' OR 1=1; --"
+        calls = {
+            "get table": lambda: self.db.get("reports; DROP TABLE reports"),
+            "get equal": lambda: self.db.get("reports", equal={injected: "x"}),
+            "get equal null": lambda: self.db.get("reports", equal={injected: None}),
+            "get not_equal": lambda: self.db.get("reports", not_equal={injected: "x"}),
+            "get order asc": lambda: self.db.get("reports", order_by_asc={injected: 1}),
+            "get order desc": lambda: self.db.get("reports", order_by_desc={injected: 1}),
+            "get other table's column": lambda: self.db.get("keywords", equal={"title": "x"}),
+            "column list table": lambda: self.db.get_column_as_list("sqlite_master", "name"),
+            "column list column": lambda: self.db.get_column_as_list("reports", "uid, token"),
+            "dict table": lambda: self.db.get_dict_value_as_key("uid", table="sqlite_master", columns=["name"]),
+            "dict columns list": lambda: self.db.get_dict_value_as_key("uid", table="reports", columns=[injected]),
+            "dict columns str": lambda: self.db.get_dict_value_as_key("uid", table="reports", columns=injected),
+            "dict key": lambda: self.db.get_dict_value_as_key(injected, table="reports", columns=["title"]),
+            "insert table": lambda: self.db.insert(injected, {"uid": "x"}),
+            "insert column": lambda: self.db.insert("reports", {injected: "x"}),
+            "insert column as SQL": lambda: self.db.insert("reports", {injected: "x"}, return_sql=True),
+            "insert uid field": lambda: self.db.insert_generate_uid("reports", {"title": "x"}, id_field=injected),
+            "insert without backup table": lambda: self.db.insert_with_backup("not_a_table", {"title": "x"}),
+            "update table": lambda: self.db.update(injected, where={"uid": "x"}, data={"title": "x"}),
+            "update data": lambda: self.db.update("reports", where={"uid": "x"}, data={injected: "x"}),
+            "update where": lambda: self.db.update("reports", where={injected: "x"}, data={"title": "x"}),
+            "delete table": lambda: self.db.delete(injected, {"uid": "x"}),
+            "delete column": lambda: self.db.delete("reports", {injected: "x"}),
+        }
+        with (
+            patch.object(self.db, "_execute_select") as select,
+            patch.object(self.db, "_execute_insert") as insert,
+            patch.object(self.db, "_execute_update") as update,
+        ):
+            for name, call in calls.items():
+                with self.subTest(name), self.assertRaises(UnknownIdentifierError):
+                    await call()
+            for mocked in (select, insert, update):
+                mocked.assert_not_called()
+
+    async def test_known_identifiers_are_accepted(self):
+        """Function to test that the helpers still work with every way of naming columns."""
+        uid = await self.db.insert_generate_uid("keywords", {"name": "Cactuar"})
+        by_str = await self.db.get_dict_value_as_key("uid", table="keywords", columns="name")
+        columns = ["name"]
+        by_list = await self.db.get_dict_value_as_key("uid", table="keywords", columns=columns)
+        self.assertEqual(by_str, by_list)
+        self.assertEqual(by_str[uid], {"name": "Cactuar"})
+        self.assertEqual(columns, ["name"], msg="The caller's list of columns was changed.")
+        self.assertIn("Cactuar", await self.db.get_column_as_list("keywords", "name"))
+        self.assertTrue(await self.db.get("keywords", equal={None: "ignored", "uid": uid}, order_by_desc={"name": 1}))
+        with self.assertRaises(TypeError):
+            await self.db.get_dict_value_as_key("uid", table="keywords", columns=None)
+
+    def test_allowed_identifiers_are_read_only(self):
+        """Function to test that the allowed names can't be changed while Thread is running."""
+        with self.assertRaises(TypeError):
+            TABLE_COLUMNS["extra"] = frozenset()
+        self.assertTrue(all(isinstance(columns, frozenset) for columns in TABLE_COLUMNS.values()))

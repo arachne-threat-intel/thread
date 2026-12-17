@@ -3,8 +3,8 @@ import uuid
 from abc import ABC, abstractmethod
 from contextlib import suppress
 
-BACKUP_TABLE_SUFFIX = "_initial"
-TABLES_WITH_BACKUPS = ["report_sentences", "report_sentence_hits", "original_html"]
+from .identifiers import BACKUP_TABLE_SUFFIX, TABLES_WITH_BACKUPS, check_identifiers
+
 # The beginning and end strings of an SQL create statement
 CREATE_BEGIN, CREATE_END = "CREATE TABLE IF NOT EXISTS", ");"
 logger = logging.getLogger(__name__)
@@ -225,6 +225,12 @@ class ThreadDB(ABC):
             # Allow None values as we do checks for this but non-None values should be dictionaries
             self._check_method_parameters(table, param, data_allowed_as_none=True, method_name="get")
 
+        # A column of None is skipped below, so does not need checking
+        criteria_columns = [
+            column for param in (equal, not_equal, order_by_asc, order_by_desc) for column in (param or {})
+        ]
+        check_identifiers(table, [column for column in criteria_columns if column is not None])
+
         # Proceed with method
         sql = f"SELECT * FROM {table}"
 
@@ -276,6 +282,7 @@ class ThreadDB(ABC):
 
     async def get_column_as_list(self, table, column):
         """Method to return a column from a db table as a list."""
+        check_identifiers(table, [column])
         return await self.raw_select(f"SELECT {column} FROM {table}", single_col=True)
 
     async def get_dict_value_as_key(self, column_key, table=None, columns=None, sql=None, sql_params=None):
@@ -292,16 +299,15 @@ class ThreadDB(ABC):
             return converted
 
         if not sql:  # if no SQL was provided, construct one
-            sql = "SELECT %s FROM " + table
-            # Insert the columns in the SQL statement depending on its type
-            # Need to add the column-key to the query, so we get the values for that column
+            # The columns can be a list or a comma-separated string
             if isinstance(columns, str):
-                sql = sql % f"{columns}, {column_key}"
-            elif isinstance(columns, list):
-                columns.append(column_key)
-                sql = sql % ", ".join(columns)
-            else:
+                columns = [column.strip() for column in columns.split(",")]
+            elif not isinstance(columns, list):
                 raise TypeError("Argument `columns` should be str or list.")
+            # Need to add the column-key to the query, so we get the values for that column
+            columns = [*columns, column_key]
+            check_identifiers(table, columns)
+            sql = f"SELECT {', '.join(columns)} FROM {table}"
         return await self._execute_select(sql, parameters=sql_params, on_fetch=on_fetch)
 
     async def initialise_column_names(self):
@@ -321,6 +327,7 @@ class ThreadDB(ABC):
         """Method to insert data into a table of the db."""
         # Check values passed to this method are valid
         self._check_method_parameters(table, data, method_name="insert")
+        check_identifiers(table, data)
         # For the INSERT statement, construct the strings `col1, col2, ...` and `<query_param>, <query_param>, ...`
         columns = ", ".join(data.keys())
         temp = ["NULL" if v is None else self.query_param for v in data.values()]
@@ -365,6 +372,7 @@ class ThreadDB(ABC):
         # Check values passed to this method are valid
         self._check_method_parameters(table, data, method_name="update")
         self._check_method_parameters(table, where, method_name="update")
+        check_identifiers(table, [*data, *where])
 
         # The list of query parameters
         qparams = []
@@ -413,6 +421,7 @@ class ThreadDB(ABC):
         """Method to delete rows from a table of the db."""
         # Check values passed to this method are valid
         self._check_method_parameters(table, data, method_name="delete")
+        check_identifiers(table, data)
         sql = f"DELETE FROM {table}"
         qparams = []
 
