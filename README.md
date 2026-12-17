@@ -67,10 +67,10 @@ git clone https://github.com/arachne-threat-intel/thread.git
   - To read about our database options, see our documentation [here](documentation/database.md).
 
 
-- From the root of this project, install the Python package requirements.**
+- From the root of this project, install the Python package requirements.** This installs the exact versions that Thread is tested with and checks each download. To allow other versions, use `requirements.txt` instead: see [here](documentation/dependencies.md).
 
 ```
-pip install -r requirements.txt
+pip install --require-hashes -r requirements-lock.txt
 ```
 
 - If not using SQLite (default database options): Revisit the database docs (stated earlier) to set up the database before running Thread for the first time.
@@ -110,7 +110,7 @@ ruff format
 ** For package maintenance, you may find the command below useful. Please be warned this has risks such as code-breakages from an upgraded package version where this command upgraded multiple packages at once causing debugging to be difficult.
 
 ```
-pip install --upgrade -r requirements.txt
+pip install --require-hashes -r requirements-lock.txt
 ```
 
 ## Submitting a report
