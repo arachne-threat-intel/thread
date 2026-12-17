@@ -47,7 +47,7 @@ Community Collaboration: Thread is being built into an open-source community com
 If you want to use Thread right now, feel free to use the web version at https://app.arachne.digital/thread.
 
 ## Requirements
-- [Python 3](https://www.python.org/) (3.11+)
+- [Python 3](https://www.python.org/) (3.11.5+)
 
 ## Installation
 We recommend using a virtual environment for installing Python package dependencies.
