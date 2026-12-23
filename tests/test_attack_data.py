@@ -1,4 +1,6 @@
 import os
+import threading
+from unittest.mock import AsyncMock
 
 from tests.thread_app_test import ThreadAppTest
 
@@ -51,3 +53,63 @@ class TestAttackData(ThreadAppTest):
         self.assertTrue(
             in_dropdown_list in self.web_api.attack_dropdown_list, "New attack did not appear in web-dropdown-list."
         )
+
+    async def test_update_attacks_yields_to_event_loop(self):
+        """Function to test that saving attack data lets other tasks (e.g. web requests) run while it saves."""
+        # Resend the active attacks already in the DB so the update does not flag any of them as inactive
+        current_attacks = await self.db.get("attack_uids")
+        attack_data = {a["uid"]: {"name": a["name"], "tid": a["tid"]} for a in current_attacks if not a["inactive"]}
+        new_attacks = {
+            f"attack-pattern--yield-{i}": {
+                "name": f"Yield {i}",
+                "tid": f"T99{i:02d}",
+                "similar_words": [f"Yield {i}"],
+                "example_uses": [f"Example use {j} of Yield {i}." for j in range(3)],
+            }
+            for i in range(3)
+        }
+        attack_data.update(new_attacks)
+        await self.assert_yields_while_writing(
+            self.data_svc.update_db_with_flattened_attack_data(attack_data), "true_positives"
+        )
+        for attack_uid in new_attacks:
+            saved = await self.db.get("true_positives", equal={"attack_uid": attack_uid})
+            self.assertEqual(len(saved), 3, f"Example uses for {attack_uid} were not all saved.")
+
+    async def test_offline_attack_import_yields_to_event_loop(self):
+        """Function to test that importing attack data from a local JSON file lets other tasks run while it saves."""
+        techniques = {f"attack-pattern--offline-{i}": f"T98{i:02d}" for i in range(3)}
+        objects = []
+        for attack_uid, tid in techniques.items():
+            objects.append(
+                {
+                    "type": "attack-pattern",
+                    "id": attack_uid,
+                    "name": f"Offline {tid}",
+                    "external_references": [{"source_name": "mitre-attack", "external_id": tid}],
+                }
+            )
+            objects += [
+                {"type": "relationship", "relationship_type": "uses", "target_ref": attack_uid, "description": f"{j}"}
+                for j in range(2)
+            ]
+        buildfile = self.write_temp_json({"objects": objects})
+        await self.assert_yields_while_writing(self.data_svc.insert_attack_json_data(buildfile), "true_positives")
+        for attack_uid in techniques:
+            saved = await self.db.get("true_positives", equal={"attack_uid": attack_uid})
+            self.assertEqual(len(saved), 2, f"Example uses for {attack_uid} were not all saved.")
+
+    async def test_attack_data_fetched_off_event_loop(self):
+        """Function to test that the synchronous download and parse of attack data runs outside the event loop."""
+        fetch_threads = []
+
+        def fake_fetch():
+            fetch_threads.append(threading.get_ident())
+            return {}
+
+        self.create_patch(target=self.attack_data_svc, attribute="fetch_flattened_attack_data", side_effect=fake_fetch)
+        self.create_patch(target=self.data_svc, attribute="update_db_with_flattened_attack_data", new=AsyncMock())
+        self.create_patch(target=self.attack_data_svc, attribute="update_json_tech_with_flattened_attack_data")
+        await self.rest_svc.fetch_and_update_attack_data()
+        self.assertEqual(len(fetch_threads), 1, "Attack data was not fetched.")
+        self.assertNotEqual(fetch_threads[0], threading.get_ident(), "Attack data was fetched on the event loop.")

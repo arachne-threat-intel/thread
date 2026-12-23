@@ -2,6 +2,7 @@
 # This file has been moved into a different directory
 # To see its full history, please use `git log --follow <filename>` to view previous commits and additional contributors
 
+import asyncio
 import json
 import logging
 import os
@@ -114,6 +115,9 @@ class DataService:
         name_changes = []
 
         for attack_uid, attack_item in attack_data.items():
+            # The DB engines call synchronous drivers, so awaiting them never hands control back to the event loop:
+            # yield here (and per related row below) so web requests are served while the import runs
+            await asyncio.sleep(0)
             # If this loop takes long, the below logging-statement will help track progress
             # logger.info(f'Processing attack {list(attack_data.keys()).index(k) + 1} of {len(attack_data)}.')
             if attack_uid not in cur_uids:
@@ -191,6 +195,8 @@ class DataService:
         for x in attack_item[related_data_type]:
             data = {"attack_uid": attack_uid, db_column_name: defang_text(x)}
             await self.dao.insert_generate_uid(db_table_name, data)
+            # One attack can have hundreds of related rows: yield to the event loop between inserts
+            await asyncio.sleep(0)
 
     async def insert_attack_json_data(self, buildfile):
         """
@@ -254,14 +260,15 @@ class DataService:
         to_add = {x: y for x, y in loaded_items.items() if x not in cur_uids}
         logger.info(f"[#] {len(to_add)} Techniques found that are not in the existing database")
         for k, v in to_add.items():
+            # Yield to the event loop between writes (see update_db_with_flattened_attack_data())
+            await asyncio.sleep(0)
             await self.dao.insert("attack_uids", {"uid": k, "tid": v["id"], "name": v["name"]})
             if "example_uses" in v:
-                [
+                for x in v["example_uses"]:
                     await self.dao.insert_generate_uid(
                         "true_positives", {"attack_uid": k, "true_positive": self.dao.truncate_str(defang_text(x), 800)}
                     )
-                    for x in v["example_uses"]
-                ]
+                    await asyncio.sleep(0)
 
     async def set_regions_data(self, buildfile=None):
         """Function to read in the regions json file."""
@@ -355,6 +362,8 @@ class DataService:
         # Finally, insert the categories into the database
         for keyname, entry in categories_dict.items():
             await self.insert_category_entry(keyname, entry, display_names.get(keyname), cur_categories)
+            # Yield to the event loop between writes (see update_db_with_flattened_attack_data())
+            await asyncio.sleep(0)
 
     async def insert_category_entry(self, keyname, entry, display_name, current_categories):
         """Function to insert a category entry into the database."""
@@ -401,6 +410,8 @@ class DataService:
         to_add = to_add - set(cur_keywords)
         for adding_keyword in to_add:
             await self.dao.insert_generate_uid("keywords", {"name": adding_keyword})
+            # Yield to the event loop between writes (see update_db_with_flattened_attack_data())
+            await asyncio.sleep(0)
         return to_add
 
     async def status_grouper(self, status, criteria=None):
