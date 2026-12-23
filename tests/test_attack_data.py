@@ -54,11 +54,14 @@ class TestAttackData(ThreadAppTest):
             in_dropdown_list in self.web_api.attack_dropdown_list, "New attack did not appear in web-dropdown-list."
         )
 
+    async def active_attack_data(self):
+        """Helper-method to return the DB's active attacks as attack data, so an update with it flags none inactive."""
+        current_attacks = await self.db.get("attack_uids")
+        return {a["uid"]: {"name": a["name"], "tid": a["tid"]} for a in current_attacks if not a["inactive"]}
+
     async def test_update_attacks_yields_to_event_loop(self):
         """Function to test that saving attack data lets other tasks (e.g. web requests) run while it saves."""
-        # Resend the active attacks already in the DB so the update does not flag any of them as inactive
-        current_attacks = await self.db.get("attack_uids")
-        attack_data = {a["uid"]: {"name": a["name"], "tid": a["tid"]} for a in current_attacks if not a["inactive"]}
+        attack_data = await self.active_attack_data()
         new_attacks = {
             f"attack-pattern--yield-{i}": {
                 "name": f"Yield {i}",
@@ -75,6 +78,74 @@ class TestAttackData(ThreadAppTest):
         for attack_uid in new_attacks:
             saved = await self.db.get("true_positives", equal={"attack_uid": attack_uid})
             self.assertEqual(len(saved), 3, f"Example uses for {attack_uid} were not all saved.")
+
+    async def test_new_attacks_saved_in_one_transaction_each(self):
+        """Function to test that each new attack is saved with its related data in one transaction, not row by row."""
+        attack_data = await self.active_attack_data()
+        new_attacks = {
+            f"attack-pattern--batch-{i}": {
+                "name": f"Batch {i}",
+                "tid": f"T96{i:02d}",
+                "similar_words": [f"Batch {i}"],
+                "example_uses": [f"Example use {j} of Batch {i}." for j in range(3)],
+            }
+            for i in range(2)
+        }
+        attack_data.update(new_attacks)
+        run_sql_list = self.create_patch(target=self.dao, attribute="run_sql_list", wraps=self.dao.run_sql_list)
+        execute_insert = self.create_patch(target=self.db, attribute="_execute_insert", wraps=self.db._execute_insert)
+        await self.data_svc.update_db_with_flattened_attack_data(attack_data)
+        self.assertEqual(run_sql_list.call_count, len(new_attacks), "New attacks were not saved one transaction each.")
+        execute_insert.assert_not_called()
+        for attack_uid in new_attacks:
+            for table, column, expected in [
+                ("attack_uids", "uid", 1),
+                ("similar_words", "attack_uid", 1),
+                ("true_positives", "attack_uid", 3),
+            ]:
+                saved = await self.db.get(table, equal={column: attack_uid})
+                self.assertEqual(len(saved), expected, f"Rows in {table} for {attack_uid} were not all saved.")
+
+    async def test_failed_attack_save_rolls_back_and_stops_update(self):
+        """Function to test that a new attack which fails to save leaves none of its rows and stops the update."""
+        attack_data = await self.active_attack_data()
+        new_attacks = {
+            f"attack-pattern--{name.lower()}": {
+                "name": name,
+                "tid": f"T970{i}",
+                "similar_words": [name],
+                "example_uses": example_uses,
+            }
+            for i, (name, example_uses) in enumerate(
+                [("Saved", ["Accepted."]), ("Failed", ["Accepted.", "Rejected."]), ("Skipped", ["Accepted."])]
+            )
+        }
+        attack_data.update(new_attacks)
+        # Make the DB reject one example use: the failing attack's earlier rows are already written when it fails
+        trigger = "reject_true_positive_test"
+        create_trigger = (
+            f"CREATE TRIGGER {trigger} BEFORE INSERT ON true_positives WHEN NEW.true_positive = 'Rejected.' "
+            "BEGIN SELECT RAISE(ABORT, 'Rejected by test trigger'); END"
+        )
+        self.assertTrue(await self.db.run_sql_list(sql_list=[(create_trigger,)]), "Could not create the test trigger.")
+        try:
+            with (
+                self.assertLogs("threadcomponents.database.thread_sqlite3", level="ERROR"),
+                self.assertRaises(RuntimeError),
+            ):
+                await self.data_svc.update_db_with_flattened_attack_data(attack_data)
+        finally:
+            await self.db.run_sql_list(sql_list=[(f"DROP TRIGGER {trigger}",)])
+        saved = await self.db.get("true_positives", equal={"attack_uid": "attack-pattern--saved"})
+        self.assertEqual(len(saved), 1, "The attack saved before the failure was not kept.")
+        for attack_uid in ["attack-pattern--failed", "attack-pattern--skipped"]:
+            for table, column in [
+                ("attack_uids", "uid"),
+                ("similar_words", "attack_uid"),
+                ("true_positives", "attack_uid"),
+            ]:
+                saved = await self.db.get(table, equal={column: attack_uid})
+                self.assertFalse(saved, f"{attack_uid} has rows in {table} after the failed update.")
 
     async def test_offline_attack_import_yields_to_event_loop(self):
         """Function to test that importing attack data from a local JSON file lets other tasks run while it saves."""
