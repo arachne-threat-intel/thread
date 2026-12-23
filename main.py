@@ -83,7 +83,6 @@ async def background_tasks(taxii_local=ONLINE_BUILD_SOURCE, build=False, json_fi
     :return: nil
     """
     if build:
-        await data_svc.reload_database()
         if taxii_local == ONLINE_BUILD_SOURCE:
             try:
                 await rest_svc.fetch_and_update_attack_data()
@@ -159,6 +158,9 @@ def start(host, port, taxii_local=ONLINE_BUILD_SOURCE, build=False, json_file=No
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    if build:
+        # Build the schema before init(): its pre-launch steps read from the database
+        loop.run_until_complete(data_svc.reload_database())
     loop.run_until_complete(init(host, port, app_setup_func=app_setup_func))
     loop.create_task(background_tasks(taxii_local=taxii_local, build=build, json_file=json_file))
 
