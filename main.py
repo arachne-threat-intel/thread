@@ -234,6 +234,7 @@ def main(directory_prefix="", route_prefix=None, app_setup_func=None, db_connect
         update_json_file = config.get("update_json_file", False)
         json_file_indent = config.get("json_file_indent", 2)
         json_file_path = os.path.join(dir_prefix, "threadcomponents", "models", json_file) if json_file else None
+        outbound_allowed_networks = config.get("outbound-allowed-networks") or []
         attack_dict = None
 
     # Set the attack dictionary filepath if applicable
@@ -280,7 +281,14 @@ def main(directory_prefix="", route_prefix=None, app_setup_func=None, db_connect
 
     # Initialise DAO, start services and initiate main function
     dao = Dao(engine=db_obj)
-    web_svc = WebService(route_prefix=route_prefix, is_local=is_local)
+    web_svc = WebService(
+        route_prefix=route_prefix, is_local=is_local, outbound_allowed_networks=outbound_allowed_networks
+    )
+    if web_svc.outbound_policy.allowed_networks:
+        logger.warning(
+            "Submitted URLs may reach these internal ranges: %s",
+            ", ".join(str(network) for network in web_svc.outbound_policy.allowed_networks),
+        )
     reg_svc = RegService()
     data_svc = DataService(dao=dao, web_svc=web_svc, dir_prefix=dir_prefix)
     token_svc = TokenService()
