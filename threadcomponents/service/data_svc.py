@@ -2,6 +2,7 @@
 # This file has been moved into a different directory
 # To see its full history, please use `git log --follow <filename>` to view previous commits and additional contributors
 
+import asyncio
 import json
 import logging
 import os
@@ -114,20 +115,13 @@ class DataService:
         name_changes = []
 
         for attack_uid, attack_item in attack_data.items():
+            # The DB engines call synchronous drivers, so awaiting them never hands control back to the event loop:
+            # yield once per attack so web requests are served while the import runs
+            await asyncio.sleep(0)
             # If this loop takes long, the below logging-statement will help track progress
             # logger.info(f'Processing attack {list(attack_data.keys()).index(k) + 1} of {len(attack_data)}.')
             if attack_uid not in cur_uids:
-                await self.dao.insert(
-                    "attack_uids", {"uid": attack_uid, "tid": attack_item["tid"], "name": attack_item["name"]}
-                )
-                await self.add_related_attack_data(attack_uid, attack_item, "regex_patterns", "regex_pattern")
-                await self.add_related_attack_data(attack_uid, attack_item, "similar_words", "similar_word")
-                await self.add_related_attack_data(attack_uid, attack_item, "false_negatives", "false_negative")
-                await self.add_related_attack_data(attack_uid, attack_item, "false_positives", "false_positive")
-                await self.add_related_attack_data(attack_uid, attack_item, "false_positives", "true_positive")
-                await self.add_related_attack_data(
-                    attack_uid, attack_item, "example_uses", "true_positive", "true_positives"
-                )
+                await self.insert_attack_with_related_data(attack_uid, attack_item)
             else:
                 # If the attack is already in the DB, check the name hasn't changed; update if so
                 retrieved_name = (attack_data.get(attack_uid, {})).get("name")
@@ -175,22 +169,45 @@ class DataService:
         db_item_count = len(db_items)
         logger.info(f"[!] DB Item Count: {db_item_count}")
 
-    async def add_related_attack_data(
+    async def insert_attack_with_related_data(self, attack_uid, attack_item):
+        """
+        Function to save a new attack and its related data in one transaction
+        :raises RuntimeError: if the transaction fails; it is rolled back, so none of the attack's rows are saved
+        """
+        # One commit per attack rather than per row: a full import is about 1,500 attacks but over 20,000 rows
+        attack_row = {"uid": attack_uid, "tid": attack_item["tid"], "name": attack_item["name"]}
+        sql_list = [await self.dao.insert("attack_uids", attack_row, return_sql=True)]
+        sql_list += await self.get_related_attack_data_sql(attack_uid, attack_item, "regex_patterns", "regex_pattern")
+        sql_list += await self.get_related_attack_data_sql(attack_uid, attack_item, "similar_words", "similar_word")
+        sql_list += await self.get_related_attack_data_sql(attack_uid, attack_item, "false_negatives", "false_negative")
+        sql_list += await self.get_related_attack_data_sql(attack_uid, attack_item, "false_positives", "false_positive")
+        sql_list += await self.get_related_attack_data_sql(attack_uid, attack_item, "false_positives", "true_positive")
+        sql_list += await self.get_related_attack_data_sql(
+            attack_uid, attack_item, "example_uses", "true_positive", "true_positives"
+        )
+        # Both DB engines log a failed transaction and return False: raise, so the import stops instead of skipping it
+        if not await self.dao.run_sql_list(sql_list=sql_list):
+            raise RuntimeError(f"Could not save attack {attack_item['tid']} ({attack_uid}) to the database.")
+
+    async def get_related_attack_data_sql(
         self, attack_uid, attack_item, related_data_type, db_column_name, db_table_name=None
     ):
         """
-        Function to add related data to an attack_uid
+        Function to build the SQL statements that add related data to an attack_uid
         :param db_table_name: The name of the table to insert the data into, if it isn't provided, it will be the same as the related_data_type
+        :return: A list of (SQL statement, parameters) items for dao.run_sql_list()
         """
         if related_data_type not in attack_item:
-            return
+            return []
 
         if db_table_name is None:
             db_table_name = related_data_type
 
+        sql_list = []
         for x in attack_item[related_data_type]:
             data = {"attack_uid": attack_uid, db_column_name: defang_text(x)}
-            await self.dao.insert_generate_uid(db_table_name, data)
+            sql_list.append(await self.dao.insert_generate_uid(db_table_name, data, return_sql=True))
+        return sql_list
 
     async def insert_attack_json_data(self, buildfile):
         """
@@ -254,14 +271,15 @@ class DataService:
         to_add = {x: y for x, y in loaded_items.items() if x not in cur_uids}
         logger.info(f"[#] {len(to_add)} Techniques found that are not in the existing database")
         for k, v in to_add.items():
+            # Yield to the event loop between writes (see update_db_with_flattened_attack_data())
+            await asyncio.sleep(0)
             await self.dao.insert("attack_uids", {"uid": k, "tid": v["id"], "name": v["name"]})
             if "example_uses" in v:
-                [
+                for x in v["example_uses"]:
                     await self.dao.insert_generate_uid(
                         "true_positives", {"attack_uid": k, "true_positive": self.dao.truncate_str(defang_text(x), 800)}
                     )
-                    for x in v["example_uses"]
-                ]
+                    await asyncio.sleep(0)
 
     async def set_regions_data(self, buildfile=None):
         """Function to read in the regions json file."""
@@ -355,6 +373,8 @@ class DataService:
         # Finally, insert the categories into the database
         for keyname, entry in categories_dict.items():
             await self.insert_category_entry(keyname, entry, display_names.get(keyname), cur_categories)
+            # Yield to the event loop between writes (see update_db_with_flattened_attack_data())
+            await asyncio.sleep(0)
 
     async def insert_category_entry(self, keyname, entry, display_name, current_categories):
         """Function to insert a category entry into the database."""
@@ -401,6 +421,8 @@ class DataService:
         to_add = to_add - set(cur_keywords)
         for adding_keyword in to_add:
             await self.dao.insert_generate_uid("keywords", {"name": adding_keyword})
+            # Yield to the event loop between writes (see update_db_with_flattened_attack_data())
+            await asyncio.sleep(0)
         return to_add
 
     async def status_grouper(self, status, criteria=None):

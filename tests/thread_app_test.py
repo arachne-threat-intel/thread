@@ -1,8 +1,10 @@
 import asyncio
+import json
 import logging
 import os
 import random
 import sqlite3
+import tempfile
 from contextlib import suppress
 from unittest.mock import MagicMock, patch
 
@@ -170,6 +172,36 @@ class ThreadAppTest(AioHTTPTestCase):
         started_patch = patcher.start()
         self.addCleanup(patcher.stop)
         return started_patch
+
+    def write_temp_json(self, data):
+        """A helper method to write data to a temporary JSON file that is deleted when the test finishes."""
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        file_path = os.path.join(temp_dir.name, "data.json")
+        with open(file_path, "w") as json_file:
+            json.dump(data, json_file)
+        return file_path
+
+    async def assert_yields_while_writing(self, coro, table):
+        """A helper method to assert a coroutine lets other tasks (e.g. web requests) run while it writes to a table.
+        Runs the coroutine as its own task and checks the table's row count on every event-loop turn this gets: only a
+        coroutine that yields part-way through its writes lets a count between the starting and final ones be seen.
+        Returns the coroutine's result."""
+        count_sql = f"SELECT COUNT(*) FROM {table}"
+        start_count = (await self.db.raw_select(count_sql, single_col=True))[0]
+        task = asyncio.create_task(coro)
+        seen_counts = []
+        while not task.done():
+            seen_counts.append((await self.db.raw_select(count_sql, single_col=True))[0])
+            await asyncio.sleep(0)
+        result = await task
+        end_count = (await self.db.raw_select(count_sql, single_col=True))[0]
+        self.assertGreater(end_count - start_count, 1, f"Test needs at least 2 rows written to {table}.")
+        self.assertTrue(
+            any(start_count < count < end_count for count in seen_counts),
+            f"Did not yield to the event loop while writing to {table}.",
+        )
+        return result
 
     async def get_application(self):
         """Overrides AioHTTPTestCase.get_application()."""
