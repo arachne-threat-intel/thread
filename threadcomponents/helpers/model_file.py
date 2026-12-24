@@ -58,7 +58,10 @@ class _ModelUnpickler(pickle.Unpickler):
     def find_class(self, module, name):
         # As with equipping materia in Final Fantasy VII, only what fits the slot goes in
         if (module, name) not in ALLOWED_TYPES:
-            raise UntrustedModelError(f"The models file contains a type that is not allowed: {module}.{name}")
+            raise UntrustedModelError(
+                f"The models file contains a type that is not allowed: {module}.{name}. Restore the file and its "
+                "checksum from a source you trust, or delete the models file to rebuild the models"
+            )
         return super().find_class(module, name)
 
 

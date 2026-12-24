@@ -206,11 +206,11 @@ class TestMLService(IsolatedAsyncioTestCase):
         with (
             patch.object(self.ml_svc, "get_pre_saved_models", return_value={TECH_ID: "previous"}),
             patch.object(self.ml_svc, "build_models", AsyncMock(return_value=None)),
-            patch("threadcomponents.service.ml_svc.anyio.open_file") as mock_open,
+            patch("threadcomponents.service.ml_svc.save_models") as mock_save,
         ):
             failed = await self.ml_svc.update_pickle_file([TECH_ID], [(TECH_ID, "Technique")], self.get_techniques())
         self.assertEqual(failed, [TECH_ID])
-        mock_open.assert_not_called()
+        mock_save.assert_not_called()
 
     async def test_few_samples(self):
         """Tests that a model can still be built when there are very few samples."""

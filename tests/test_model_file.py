@@ -107,7 +107,7 @@ class TestModelFile(IsolatedAsyncioTestCase):
         data = pickle.dumps({"T0001": RunsCode(created)})
         self.write(data)
         model_file.record_checksum(self.path)
-        with self.assertRaises(UntrustedModelError):
+        with self.assertRaisesRegex(UntrustedModelError, "not allowed: .*mkdir.* delete the models file"):
             load_models(self.path)
         self.assertFalse(os.path.exists(created), "Loading the file ran its code.")
         # Confirm the file would have run code if it was not for the check
