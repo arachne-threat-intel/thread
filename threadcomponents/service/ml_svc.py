@@ -26,8 +26,8 @@ MAX_REJECTED_SHARE = 0.5
 BACKGROUND_SAMPLE_SIZE = 200
 # ... and is not used if it flags more than this share of them
 MAX_BACKGROUND_FLAGGED = 0.1
-# A score is only compared with a threshold if it was measured with at least this many positive examples. With one, missing
-# it is enough to fail, whatever the rest of the model is like
+# A score is only compared with a threshold if it was measured with at least this many positive examples. With one,
+# missing it is enough to fail, whatever the rest of the model is like
 MIN_POSITIVES_TO_SCORE = 2
 
 

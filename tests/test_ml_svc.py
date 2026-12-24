@@ -145,6 +145,16 @@ class TestMLService(IsolatedAsyncioTestCase):
                 model = await self.ml_svc.build_models(TECH_ID, self.get_techniques(**{field: reviewed}))
                 self.assertGreater(await self.flagged_share(model, reviewed), 0.8)
 
+    async def test_rejected_mappings_are_negatives(self):
+        """Tests that a model learns not to flag the kind of text an analyst rejected."""
+        # Sentences which use the technique's words but were rejected because of what else they say
+        texts = make_texts("rejected", TECH_WORDS + ["reject1", "reject2", "reject3"], 60, 8)
+        rejected, unseen = texts[:40], texts[40:]
+        model = await self.ml_svc.build_models(TECH_ID, self.get_techniques())
+        self.assertGreater(await self.flagged_share(model, unseen), 0.5)
+        model = await self.ml_svc.build_models(TECH_ID, self.get_techniques(false_positives=rejected))
+        self.assertLess(await self.flagged_share(model, unseen), 0.3)
+
     async def test_model_below_score_threshold_is_not_used(self):
         """Tests that a model scoring below the threshold is refused, and that one meeting it is not."""
         with patch.object(LogisticRegression, "score", return_value=0.8):
