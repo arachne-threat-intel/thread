@@ -1,4 +1,7 @@
+import os
+import pickle
 import random
+import tempfile
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
@@ -43,6 +46,11 @@ class TestMLService(IsolatedAsyncioTestCase):
     async def flagged_share(self, model, texts):
         """Returns the share of texts which a model flags."""
         return np.mean(await self.ml_svc.analyze_document(*model, [{"text": text} for text in texts]))
+
+    def save_models(self, models):
+        """Saves models to the test's models file."""
+        with open(self.ml_svc.dict_loc, "wb") as models_file:
+            pickle.dump(models, models_file)
 
     @staticmethod
     def get_flagging_everything_model():
@@ -126,6 +134,63 @@ class TestMLService(IsolatedAsyncioTestCase):
         """Tests that text a model knows no words from is not flagged, even by a model which flags everything else."""
         model = self.get_flagging_everything_model()
         self.assertEqual(await self.flagged_share(model, ["", "* * *", "unknownword"]), 0)
+
+    async def test_accepted_and_missed_mappings_are_positives(self):
+        """Tests that reviewed mappings an analyst accepted or added are learnt as the technique."""
+        for field in ("true_positives", "false_negatives"):
+            with self.subTest(field=field):
+                reviewed = make_texts(field, ["newword1", "newword2", "newword3"], 40, 8)
+                model = await self.ml_svc.build_models(TECH_ID, self.get_techniques())
+                self.assertEqual(await self.flagged_share(model, reviewed), 0)
+                model = await self.ml_svc.build_models(TECH_ID, self.get_techniques(**{field: reviewed}))
+                self.assertGreater(await self.flagged_share(model, reviewed), 0.8)
+
+    async def test_model_below_score_threshold_is_not_used(self):
+        """Tests that a model scoring below the threshold is refused, and that one meeting it is not."""
+        with patch.object(LogisticRegression, "score", return_value=0.8):
+            self.assertIsNone(await self.ml_svc.build_models(TECH_ID, self.get_techniques(), model_score_threshold=0.9))
+            self.assertIsNotNone(
+                await self.ml_svc.build_models(TECH_ID, self.get_techniques(), model_score_threshold=0.8)
+            )
+
+    async def test_threshold_needs_enough_examples_to_score(self):
+        """Tests that techniques with too few examples to score fairly are not refused because of their score."""
+        positives = self.positives
+        with patch.object(LogisticRegression, "score", return_value=0.8):
+            for count, is_used in ((3, True), (7, True), (8, False)):
+                with self.subTest(count=count):
+                    self.positives = positives[:count]
+                    model = await self.ml_svc.build_models(TECH_ID, self.get_techniques(), model_score_threshold=0.9)
+                    self.assertEqual(model is not None, is_used)
+
+    async def test_small_technique_is_still_checked_with_unrelated_text(self):
+        """Tests that a technique with too few examples to score is refused if it flags unrelated text."""
+        self.positives = self.positives[:3]
+        with patch.object(self.ml_svc, "analyze_document", AsyncMock(return_value=np.array([True] * 100))):
+            self.assertIsNone(await self.ml_svc.build_models(TECH_ID, self.get_techniques(), model_score_threshold=0.9))
+
+    async def test_full_rebuild_leaves_out_refused_techniques(self):
+        """Tests that a technique whose model is refused in a full rebuild has no model, and the others are saved."""
+        techs = [(TECH_ID, "Technique"), ("T0002", "Other")]
+        with tempfile.TemporaryDirectory() as folder:
+            self.ml_svc.dict_loc = os.path.join(folder, "model_dict.p")
+            with patch.object(self.ml_svc, "build_models", AsyncMock(side_effect=[None, "model"])):
+                rebuilt, models = await self.ml_svc.build_pickle_file(techs, self.get_techniques(), force=True)
+            self.assertTrue(rebuilt)
+            self.assertEqual(models, {"T0002": "model"})
+            self.assertEqual(self.ml_svc.get_pre_saved_models(), models)
+
+    async def test_successful_update_is_saved(self):
+        """Tests that an updated model replaces the previous one in the saved file, and the others are kept."""
+        with tempfile.TemporaryDirectory() as folder:
+            self.ml_svc.dict_loc = os.path.join(folder, "model_dict.p")
+            self.save_models({TECH_ID: "previous", "T0002": "kept"})
+            with patch.object(self.ml_svc, "build_models", AsyncMock(return_value="updated")):
+                failed = await self.ml_svc.update_pickle_file(
+                    [TECH_ID], [(TECH_ID, "Technique")], self.get_techniques()
+                )
+            self.assertEqual(failed, [])
+            self.assertEqual(self.ml_svc.get_pre_saved_models(), {TECH_ID: "updated", "T0002": "kept"})
 
     async def test_failed_rebuild_keeps_previous_model(self):
         """Tests that the model in use is kept when its rebuild is not used."""

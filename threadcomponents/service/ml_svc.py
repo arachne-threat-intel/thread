@@ -26,6 +26,9 @@ MAX_REJECTED_SHARE = 0.5
 BACKGROUND_SAMPLE_SIZE = 200
 # ... and is not used if it flags more than this share of them
 MAX_BACKGROUND_FLAGGED = 0.1
+# A score is only compared with a threshold if it was measured with at least this many positive examples. With one, missing
+# it is enough to fail, whatever the rest of the model is like
+MIN_POSITIVES_TO_SCORE = 2
 
 
 class MLService:
@@ -40,6 +43,9 @@ class MLService:
         """
         Function to build Logistic Regression Classification models based off of the examples provided.
         The same examples always build the same model.
+
+        The model_score_threshold is not applied to techniques with too few examples to score (about seven or fewer). As
+        in a full build, only the check against unrelated text applies to those.
 
         :returns the model, or None if it flags too much unrelated text or does not meet the model_score_threshold
         """
@@ -63,8 +69,8 @@ class MLService:
 
         await asyncio.sleep(0.001)  # Random sleep to avoid blocking the event loop
 
-        # In Final Fantasy X, the party is stronger when every member takes a turn in battle; a model also needs a mix of
-        # negatives, and not only the rejected ones.
+        # Rejected mappings are often long blocks of text. A model that only sees those as negatives can learn that long
+        # text is negative and that anything else is the technique, so it needs a mix.
         negatives, background = self.select_negatives(tech_id, positives, rejected, other_examples)
 
         # Reviewed samples can arrive in any order; sort them so that the order does not change the model
@@ -90,7 +96,8 @@ class MLService:
 
         await asyncio.sleep(0.001)  # Random sleep to avoid blocking the event loop
 
-        if isinstance(model_score_threshold, (int, float)) and (model_score < model_score_threshold):
+        can_score = y_test.sum() >= MIN_POSITIVES_TO_SCORE
+        if isinstance(model_score_threshold, (int, float)) and can_score and (model_score < model_score_threshold):
             return None
 
         # The score alone can't spot a model which flags everything: its test data is drawn from its own training mix
