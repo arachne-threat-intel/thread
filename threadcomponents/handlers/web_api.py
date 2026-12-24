@@ -66,6 +66,8 @@ class WebAPI:
 
     async def pre_launch_init(self):
         """Function to call any required methods before the app is initialised and launched."""
+        # Stop now, and not at the first report, if the models file has been changed unexpectedly
+        self.ml_svc.check_pre_saved_models()
         # We want nltk packs downloaded before startup; not run concurrently with startup
         await self.token_svc.init()
         # Before the app starts up, prepare the queue of reports

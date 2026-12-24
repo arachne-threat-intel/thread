@@ -88,6 +88,14 @@ It currently takes several minutes to analyse a report, so please do not leave t
 
 Configuration defaults can be changed [here](threadcomponents/conf/config.yml).
 
+Thread only loads its saved models (`threadcomponents/models/model_dict.p`) if the file matches the checksum in `model_dict.p.sha256`, and it will not start if they differ. Rebuilding models in Thread updates both files. If you replace the models file yourself, or had already rebuilt it before this check was added, and you trust the file, record its checksum from the root of this project:
+
+```
+python -m threadcomponents.helpers.model_file threadcomponents/models/model_dict.p
+```
+
+Limit who can write to the `threadcomponents/models` folder, as the check cannot help if someone changes both files.
+
 ---
 
 You are also welcome to check our test-suite via:
@@ -142,6 +150,8 @@ When you click on a sentence in the report, you can do the following:
 - **Add a Missing Technique**: allows you to manually add any techniques that were missed in the selected sentence. Select the missing technique from the provided searchable-dropdown. You can repeat this for numerous missing techniques. When one is added, this is considered a **false negative** (if this is not a technique you initially rejected).
 
 As more data is fed to the tool and is reviewed, any rebuilt models are expected to become more accurate with these predictions.
+
+When a technique's model is rebuilt, it learns from example uses of that technique and your accepted and added mappings. For comparison, it also learns from ten times as many negatives: the mappings you rejected (up to half of the negatives) and example uses of other techniques. A rebuilt model is checked before it is used; if it flags more than 10% of a sample of other techniques' example uses, it is not saved. The technique keeps its previous model or, if all the models are being rebuilt, has no model. Rebuilding with the same data gives the same model. If your set-up also asks for a minimum score, techniques with about seven examples or fewer are not held to it, because there are too few examples to score them fairly.
 
 If you have made changes you are not happy with and cannot undo them easily (e.g., deleted a sentence), you can rollback a report via the homepage (found in the **In Review** column).
 
