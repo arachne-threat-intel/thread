@@ -124,7 +124,7 @@ class DataService:
                 await self.add_related_attack_data(attack_uid, attack_item, "similar_words", "similar_word")
                 await self.add_related_attack_data(attack_uid, attack_item, "false_negatives", "false_negative")
                 await self.add_related_attack_data(attack_uid, attack_item, "false_positives", "false_positive")
-                await self.add_related_attack_data(attack_uid, attack_item, "false_positives", "true_positive")
+                await self.add_related_attack_data(attack_uid, attack_item, "true_positives", "true_positive")
                 await self.add_related_attack_data(
                     attack_uid, attack_item, "example_uses", "true_positive", "true_positives"
                 )
