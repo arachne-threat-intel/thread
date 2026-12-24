@@ -1,5 +1,4 @@
 import os
-import pickle
 import random
 import tempfile
 from unittest import IsolatedAsyncioTestCase
@@ -9,6 +8,7 @@ import numpy as np
 from sklearn.feature_extraction.text import CountVectorizer
 from sklearn.linear_model import LogisticRegression
 
+from threadcomponents.helpers.model_file import save_models
 from threadcomponents.service.ml_svc import MAX_REJECTED_SHARE, NEGATIVES_PER_POSITIVE, MLService
 
 TECH_ID = "T0001"
@@ -48,9 +48,8 @@ class TestMLService(IsolatedAsyncioTestCase):
         return np.mean(await self.ml_svc.analyze_document(*model, [{"text": text} for text in texts]))
 
     def save_models(self, models):
-        """Saves models to the test's models file."""
-        with open(self.ml_svc.dict_loc, "wb") as models_file:
-            pickle.dump(models, models_file)
+        """Saves models to the test's models file, with the checksum needed to load them."""
+        save_models(self.ml_svc.dict_loc, models)
 
     @staticmethod
     def get_flagging_everything_model():
