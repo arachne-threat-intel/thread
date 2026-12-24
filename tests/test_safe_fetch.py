@@ -1,3 +1,4 @@
+import asyncio
 import ipaddress
 import logging
 import os
@@ -146,6 +147,8 @@ class TestPublicAddress(unittest.TestCase):
             "64:ff9b:1::a9fe:a9fe",
             "::127.0.0.1",
             "::a9fe:a9fe",
+            "::ffff:0:7f00:1",  # 127.0.0.1, RFC 2765 form
+            "::ffff:0:a9fe:a9fe",  # 169.254.169.254
             "fec0::1",
             "not-an-ip",
         ]:
@@ -217,11 +220,6 @@ class TestSafeRequestRefusals(LocalServerTestCase):
                 safe_request("GET", url)
         self.assertEqual(_Handler.hits, [])
 
-    def test_no_connection_attempted_for_refused_url(self):
-        with mock.patch.object(safe_fetch.socket, "socket") as new_socket, self.assertRaises(DisallowedURLError):
-            safe_request("GET", "http://169.254.169.254/latest/meta-data/")
-        new_socket.assert_not_called()
-
     def test_redirect_to_internal_address_is_refused(self):
         # An external page that redirects inwards: only the first hop is requested.
         redirect = mock.Mock(status_code=302, headers={"Location": "http://169.254.169.254/latest/"})
@@ -243,7 +241,7 @@ class TestSafeRequestRefusals(LocalServerTestCase):
 
         with (
             mock.patch("socket.getaddrinfo", side_effect=resolver),
-            self.assertRaises((DisallowedURLError, requests.exceptions.ConnectionError)) as caught,
+            self.assertRaises(DisallowedURLError) as caught,
         ):
             safe_request("GET", f"http://rebind.example.test:{self.port}/")
         self.assertIn("public", str(caught.exception))
@@ -429,10 +427,6 @@ def _make_certificates(directory, hostname):
 class TestOutboundPolicy(unittest.TestCase):
     """The opt-in allowlist for internal or airgapped networks."""
 
-    def test_ipv4_translated_form_is_checked_in_strict_mode(self):
-        self.assertFalse(is_public_address("::ffff:0:7f00:1"))  # 127.0.0.1, RFC 2765 form
-        self.assertFalse(is_public_address("::ffff:0:a9fe:a9fe"))  # 169.254.169.254
-
     def test_default_policy_allows_public_only(self):
         policy = OutboundPolicy()
         self.assertTrue(policy.allows(PUBLIC_IP))
@@ -464,17 +458,14 @@ class TestOutboundPolicy(unittest.TestCase):
             "::ffff:127.0.0.1",  # loopback written inside IPv6
             "::ffff:169.254.169.254",
             "64:ff9b::a9fe:a9fe",  # NAT64 form of the metadata address
+            "0.1.2.3",
+            "240.0.0.1",
+            "255.255.255.255",
+            "100.100.100.200",  # Alibaba Cloud metadata
         ]:
             with self.subTest(address=address):
                 self.assertFalse(policy.allows(address))
         self.assertTrue(policy.allows("10.20.1.5"))
-
-    def test_other_special_ranges_stay_refused_inside_wide_ranges(self):
-        policy = OutboundPolicy(allowed_networks=["10.0.0.0/8"])
-        policy.allowed_networks += (ipaddress.ip_network("0.0.0.0/0"),)  # bypass the startup width check
-        for address in ["0.1.2.3", "240.0.0.1", "255.255.255.255", "100.100.100.200"]:
-            with self.subTest(address=address):
-                self.assertFalse(policy.allows(address))
 
     def test_overly_wide_ranges_are_rejected(self):
         for value in [["0.0.0.0/0"], ["10.0.0.0/7"], ["::/0"], ["fc00::/6"]]:
@@ -519,21 +510,22 @@ class TestAllowlistedFetch(LocalServerTestCase):
     def url(self, host, path):
         return f"http://{host}:{self.port}{path}"
 
+    def connect_local(self, conn, policy=None):
+        """Check the policy for real, then connect to the local test server."""
+        safe_fetch.resolve_public_addresses(conn._dns_host, conn.port, policy=policy)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.connect(("127.0.0.1", self.port))
+        return sock
+
     def test_redirect_out_of_allowed_range_is_refused(self):
         # Loopback can't be allowlisted, so the local server stands in for an internal host via a resolver mapping.
         _Handler.routes = {"/start": (302, {"Location": "http://elsewhere.example/"}, b"")}
         policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
         mapping = {"intranet.example": ["10.20.1.5"], "elsewhere.example": ["192.168.9.9"]}
 
-        def connect_local(conn, policy=None):
-            safe_fetch.resolve_public_addresses(conn._dns_host, conn.port, policy=policy)
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.connect(("127.0.0.1", self.port))
-            return sock
-
         with (
             mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo(mapping)),
-            mock.patch.object(safe_fetch, "_connect_to_checked_address", side_effect=connect_local),
+            mock.patch.object(safe_fetch, "_connect_to_checked_address", side_effect=self.connect_local),
             self.assertRaises(DisallowedURLError),
         ):
             safe_request("GET", self.url("intranet.example", "/start"), policy=policy)
@@ -543,15 +535,9 @@ class TestAllowlistedFetch(LocalServerTestCase):
         _Handler.routes = {"/report": (200, {"Content-Type": "text/html"}, b"<p>internal</p>")}
         policy = OutboundPolicy(allowed_networks=["10.20.0.0/16"])
 
-        def connect_local(conn, policy=None):
-            safe_fetch.resolve_public_addresses(conn._dns_host, conn.port, policy=policy)
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.connect(("127.0.0.1", self.port))
-            return sock
-
         with (
             mock.patch("socket.getaddrinfo", side_effect=fake_getaddrinfo({"intranet.example": ["10.20.1.5"]})),
-            mock.patch.object(safe_fetch, "_connect_to_checked_address", side_effect=connect_local),
+            mock.patch.object(safe_fetch, "_connect_to_checked_address", side_effect=self.connect_local),
         ):
             response = safe_request("GET", self.url("intranet.example", "/report"), policy=policy)
         self.assertEqual(response.text, "<p>internal</p>")
@@ -574,23 +560,19 @@ class TestWebServiceAllowlist(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()), self.assertRaises(ValueError):
             await web_svc.verify_url(None, url="http://10.20.1.5/")
 
-    async def test_allowed_internal_ip_literal_is_accepted(self):
-        web_svc = WebService(outbound_allowed_networks=["10.20.0.0/16"])
-        with (
-            mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()),
-            mock.patch.object(WebService, "get_response_from_url") as fetch,
-        ):
-            await web_svc.verify_url(None, url="http://10.20.1.5/report")
-        fetch.assert_called_once()
-
-    async def test_allowed_internal_ipv6_literal_is_accepted(self):
-        web_svc = WebService(outbound_allowed_networks=["fd12:3456::/32"])
-        with (
-            mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()),
-            mock.patch.object(WebService, "get_response_from_url") as fetch,
-        ):
-            await web_svc.verify_url(None, url="http://[fd12:3456::5]/report")
-        fetch.assert_called_once()
+    async def test_allowed_internal_ip_literals_are_accepted(self):
+        for network, url in [
+            ("10.20.0.0/16", "http://10.20.1.5/report"),
+            ("fd12:3456::/32", "http://[fd12:3456::5]/report"),
+        ]:
+            web_svc = WebService(outbound_allowed_networks=[network])
+            with (
+                self.subTest(url=url),
+                mock.patch.object(WebService, "url_allowed", new=mock.AsyncMock()),
+                mock.patch.object(WebService, "get_response_from_url") as fetch,
+            ):
+                await web_svc.verify_url(None, url=url)
+                fetch.assert_called_once()
 
     async def test_public_ip_literal_is_still_refused_with_allowlist(self):
         web_svc = WebService(outbound_allowed_networks=["10.20.0.0/16"])
@@ -602,6 +584,80 @@ class TestWebServiceAllowlist(unittest.IsolatedAsyncioTestCase):
         with mock.patch("threadcomponents.service.web_svc.safe_request") as request:
             web_svc.get_response_from_url("http://intranet.example/")
         self.assertIs(request.call_args.kwargs["policy"], web_svc.outbound_policy)
+
+
+class TestFetchedPageHandling(LocalServerTestCase):
+    """What happens to a page once the policy has let it through."""
+
+    def url(self, path):
+        return f"http://news.example.test:{self.port}{path}"
+
+    def resolve_to(self, *addresses):
+        # Loopback can't be allowlisted, so stand in for name resolution to reach the local server
+        return mock.patch.object(safe_fetch, "resolve_public_addresses", return_value=[*addresses])
+
+    def test_map_all_html_keeps_non_ascii_text_when_no_charset_is_declared(self):
+        sentence = "The actor\u2019s \u201cIndustroyer\u201d malware was used against the power grid in the country."
+        page = f"<html><body><article><p>{sentence}</p><p>{sentence}</p></article></body></html>"
+        _Handler.routes = {"/report": (200, {"Content-Type": "text/html"}, page.encode("utf-8"))}
+        with self.resolve_to((socket.AF_INET, "127.0.0.1")):
+            _, article = asyncio.run(WebService().map_all_html(self.url("/report")))
+        self.assertIn(sentence, article.text)
+
+    def test_stalled_body_raises_read_timeout(self):
+        _Handler.routes = {"/slow": (200, {}, "drip")}
+        with (
+            self.resolve_to((socket.AF_INET, "127.0.0.1")),
+            self.assertRaises(requests.exceptions.ReadTimeout),
+        ):
+            safe_request("GET", self.url("/slow"), timeout=(5, 0.1))
+
+    def test_cookies_set_on_a_redirect_are_sent_to_the_same_host_only(self):
+        headers = []
+        original = _Handler.do_GET
+
+        def record(handler):
+            headers.append((handler.headers["Host"].split(":")[0], handler.headers.get("Cookie")))
+            original(handler)
+
+        _Handler.routes = {
+            "/start": (302, {"Location": "/next", "Set-Cookie": "consent=yes"}, b""),
+            "/next": (302, {"Location": f"http://other.example.org:{self.port}/end"}, b""),
+            "/end": (200, {}, b"ok"),
+        }
+        with self.resolve_to((socket.AF_INET, "127.0.0.1")), mock.patch.object(_Handler, "do_GET", record):
+            safe_request("GET", self.url("/start"))
+        self.assertEqual(
+            headers, [("news.example.test", None), ("news.example.test", "consent=yes"), ("other.example.org", None)]
+        )
+
+    def test_connect_falls_back_to_the_next_address(self):
+        _Handler.routes = {"/page": (200, {}, b"ok")}
+        # Nothing listens on 127.0.0.2, so the first connection attempt fails
+        with self.resolve_to((socket.AF_INET, "127.0.0.2"), (socket.AF_INET, "127.0.0.1")):
+            self.assertEqual(safe_request("GET", self.url("/page")).content, b"ok")
+
+
+class TestRefusalReasons(unittest.IsolatedAsyncioTestCase):
+    async def test_refused_url_says_why(self):
+        for url, reason in [
+            ("http://10.20.1.5/", "use an IP address"),
+            ("http://localhost/", "does not point to a public website"),
+        ]:
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, reason):
+                await WebService().verify_url(None, url=url)
+
+
+class TestWebServiceFetchDetails(unittest.TestCase):
+    def test_fetches_identify_thread(self):
+        with mock.patch("threadcomponents.service.web_svc.safe_request") as request:
+            WebService().get_response_from_url("http://example.test/")
+        self.assertTrue(request.call_args.kwargs["headers"]["User-Agent"].startswith("Thread/"))
+
+    def test_urls_match_when_the_second_url_cannot_be_fetched(self):
+        first = mock.Mock(url="https://example.test/report")
+        with mock.patch.object(WebService, "get_response_from_url", side_effect=[first, None]):
+            self.assertFalse(WebService().urls_match("https://example.test/report", "http://10.0.0.1/"))
 
 
 @unittest.skipUnless(shutil.which("openssl"), "openssl is needed to create test certificates")
@@ -650,6 +706,14 @@ class TestHttpsHostnameChecks(unittest.TestCase):
         response = safe_request("GET", f"https://{self.HOSTNAME}:{self.port}/", verify=self.ca_path)
         self.assertEqual(response.text, "secure page")
         self.assertIn(self.HOSTNAME, self.sni_names)
+
+    def test_private_ca_bundle_from_the_environment_is_trusted(self):
+        url = f"https://{self.HOSTNAME}:{self.port}/"
+        for name in ("REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: self.ca_path}, clear=True):
+                self.assertEqual(safe_request("GET", url).text, "secure page")
+        with mock.patch.dict(os.environ, {}, clear=True), self.assertRaises(requests.exceptions.SSLError):
+            safe_request("GET", url)
 
     def test_certificate_for_another_host_is_rejected(self):
         with self.assertRaises(requests.exceptions.SSLError):

@@ -22,6 +22,7 @@ even when a listed range covers them, and ranges wider than /8 (IPv4) or /7 (IPv
 
 import ipaddress
 import logging
+import os
 import socket
 import time
 from urllib.parse import urljoin, urlparse
@@ -102,9 +103,8 @@ def _embedded_ipv4(address):
 
 def is_public_address(address):
     """Return True only if an IP address (string or ipaddress object) is a globally routable unicast address."""
-    try:
-        address = ipaddress.ip_address(str(address).split("%", 1)[0])
-    except ValueError:
+    address = _parse_address(address)
+    if address is None:
         return False
     if any(address.version == network.version and address in network for network in _REFUSED_NETWORKS):
         return False
@@ -343,6 +343,9 @@ def safe_request(
 
     current_url = url
     policy = policy or STRICT_POLICY
+    if verify is True:
+        # Proxy settings are ignored, but a private CA bundle set in the environment should still apply
+        verify = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or True
     with _new_session(policy) as session:
         adapter = session.get_adapter("https://")
         for hop in range(max_redirects + 1):
@@ -357,6 +360,8 @@ def safe_request(
             response = adapter.send(prepared, stream=True, timeout=timeout, verify=verify)
             location = response.headers.get("Location")
             if response.status_code in _REDIRECT_STATUSES and location:
+                # Keep cookies set by this hop, as requests' own redirect handling does
+                requests.cookies.extract_cookies_to_jar(session.cookies, prepared, response.raw)
                 # Discard the redirect body without reading it.
                 response.close()
                 current_url = urljoin(current_url, location)

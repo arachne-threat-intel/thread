@@ -240,7 +240,8 @@ class WebService:
         response = self.get_response_from_url(url_input)
         if response is None or not response.ok:
             return None, None
-        a.download(input_html=response.text)
+        # Same charset handling as newspaper's own fetch: response.text assumes Latin-1 when none is declared
+        a.download(input_html=newspaper.network.get_html(url_input, response=response))
         if a.download_state != ArticleDownloadState.SUCCESS:
             return None, None
         a.parse()
@@ -360,14 +361,6 @@ class WebService:
         out = out.split(sep, 1)[0]
         return out.strip().replace("\n", " ")
 
-    async def get_url(self, url, returned_format=None):
-        if returned_format == "html":
-            logger.info("[!] HTML support is being refactored. Currently data is being returned plaintext")
-        r = self.get_response_from_url(url)
-        # Use the response text to get contents for this url
-        b = newspaper.fulltext(r.text)
-        return str(b).replace("\n", "<br>") if b else None
-
     def get_response_from_url(self, url, log_errors=True, allow_error=True):
         """Function to return a request Response object from a given URL."""
         # Retrieve a cached response for this URL
@@ -378,7 +371,13 @@ class WebService:
 
         try:
             # All fetches of user-supplied URLs go through the outbound request policy (helpers/safe_fetch.py)
-            response = safe_request("GET", url, policy=self.outbound_policy)
+            response = safe_request(
+                "GET",
+                url,
+                policy=self.outbound_policy,
+                # Some sites (Wikipedia, for one) refuse the default python-requests User-Agent
+                headers={"User-Agent": "Thread/1.0 (+https://github.com/arachne-threat-intel/thread)"},
+            )
             self.cached_responses[url] = response
             return response
         except (requests.exceptions.RequestException, DisallowedURLError) as e:
@@ -424,18 +423,20 @@ class WebService:
             created_ip = ip_address(parsed_url.hostname)
         # Raise an error if the hostname is an IP address, unless it is in an internal range the operator allowed
         if created_ip and not self.outbound_policy.allows_internal_literal(created_ip):
-            raise ValueError(url_error)
+            raise ValueError(f"{url_error}. URLs that use an IP address are not accepted.")
         # Check the destination is allowed before anything (including url_allowed()) makes a request to it
         try:
             check_url(url, policy=self.outbound_policy)
-        except DisallowedURLError:
-            raise ValueError(url_error)
+        except DisallowedURLError as error:
+            raise ValueError(f"{url_error}. {error}")
         try:
             # Check the URL is allowed
             await self.url_allowed(request, url)
             # Check a request-response can be retrieved from this url
             self.get_response_from_url(url, log_errors=False, allow_error=False)
-        except (requests.exceptions.RequestException, DisallowedURLError):
+        except DisallowedURLError as error:
+            raise ValueError(f"{url_error}. {error}")
+        except requests.exceptions.RequestException:
             raise ValueError(url_error)
 
     @staticmethod
