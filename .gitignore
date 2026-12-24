@@ -4,6 +4,8 @@ __pycache__/
 *.db-journal
 # Pre-trained models
 threadcomponents/models/model_dict.p
+# Language data (downloaded during set-up)
+threadcomponents/nltk_data/
 # Unit test generated files
 _trial_temp/
 

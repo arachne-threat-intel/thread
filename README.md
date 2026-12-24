@@ -73,6 +73,12 @@ git clone https://github.com/arachne-threat-intel/thread.git
 pip install -r requirements.txt
 ```
 
+- Download the language data that Thread uses to split reports into sentences and words. Thread does not download this while it is running, and will not start without it. For a machine with no internet access, run this on another machine and copy the `threadcomponents/nltk_data` folder over.
+
+```
+python -m threadcomponents.helpers.nltk_data
+```
+
 - If not using SQLite (default database options): Revisit the database docs (stated earlier) to set up the database before running Thread for the first time.
 
 
