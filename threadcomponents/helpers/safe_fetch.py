@@ -20,11 +20,14 @@ Loopback, link-local and other cloud metadata endpoints, unspecified, multicast 
 even when a listed range covers them, and ranges wider than /8 (IPv4) or /7 (IPv6) are rejected.
 """
 
+import io
 import ipaddress
 import logging
 import os
 import socket
 import time
+from functools import partial
+from http.client import HTTPResponse
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -212,7 +215,7 @@ def resolve_public_addresses(host, port, policy=None):
     policy = policy or STRICT_POLICY
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as error:
+    except (socket.gaierror, ValueError) as error:  # ValueError: a host that isn't a valid DNS name, like "a..b"
         raise DisallowedURLError("The URL's host could not be resolved.") from error
     addresses = []
     for family, _, _, _, sockaddr in infos:
@@ -266,14 +269,55 @@ def _connect_to_checked_address(conn, policy=None):
     raise last_error or OSError("Could not connect to the URL's host.")
 
 
-def _pool_classes(policy):
-    """Return urllib3 pool classes whose connections only open sockets to addresses that pass ``policy``."""
+class _DeadlineReader(io.RawIOBase):
+    """Raw socket reader that refuses to start another read once a deadline has passed."""
+
+    def __init__(self, raw, deadline):
+        super().__init__()
+        self._raw = raw
+        self._deadline = deadline
+
+    def readable(self):
+        return True
+
+    def fileno(self):
+        return self._raw.fileno()
+
+    def readinto(self, buffer):
+        if time.monotonic() > self._deadline:
+            raise TimeoutError("Reading the response took too long.")
+        return self._raw.readinto(buffer)
+
+    def close(self):
+        self._raw.close()
+        super().close()
+
+
+class _DeadlineResponse(HTTPResponse):
+    """HTTP response with one deadline for its headers and body.
+
+    One read call on a response can wait for many socket reads (response headers, chunk sizes, compressed data that
+    decodes to nothing yet), so the deadline is checked before every socket read.
+    """
+
+    def __init__(self, sock, *args, max_read_seconds, **kwargs):
+        super().__init__(sock, *args, **kwargs)
+        self.fp = io.BufferedReader(_DeadlineReader(self.fp.detach(), time.monotonic() + max_read_seconds))
+
+
+def _pool_classes(policy, max_read_seconds):
+    """Return urllib3 pool classes that only connect to addresses that pass ``policy``, with a read deadline."""
+    response_factory = staticmethod(partial(_DeadlineResponse, max_read_seconds=max_read_seconds))
 
     class _CheckedHTTPConnection(HTTPConnection):
+        response_class = response_factory
+
         def _new_conn(self):
             return _connect_to_checked_address(self, policy=policy)
 
     class _CheckedHTTPSConnection(HTTPSConnection):
+        response_class = response_factory
+
         def _new_conn(self):
             return _connect_to_checked_address(self, policy=policy)
 
@@ -287,25 +331,36 @@ def _pool_classes(policy):
 
 
 class _CheckedAdapter(HTTPAdapter):
-    """Transport adapter whose connections only open sockets to addresses that pass the policy."""
+    """Transport adapter that only connects to addresses that pass the policy, with a read deadline."""
 
-    def __init__(self, *args, policy=None, **kwargs):
+    def __init__(self, *args, policy=None, max_read_seconds=DEFAULT_MAX_READ_SECONDS, **kwargs):
         # Set before super().__init__(), which calls init_poolmanager().
         self.policy = policy or STRICT_POLICY
+        self.max_read_seconds = max_read_seconds
         super().__init__(*args, **kwargs)
 
     def init_poolmanager(self, *args, **kwargs):
         super().init_poolmanager(*args, **kwargs)
-        self.poolmanager.pool_classes_by_scheme = _pool_classes(self.policy)
+        self.poolmanager.pool_classes_by_scheme = _pool_classes(self.policy, self.max_read_seconds)
 
 
-def _new_session(policy=None):
+def _new_session(policy=None, max_read_seconds=DEFAULT_MAX_READ_SECONDS):
     session = requests.Session()
     session.trust_env = False  # Ignore proxy environment variables; see the module docstring.
-    adapter = _CheckedAdapter(max_retries=0, policy=policy)
+    adapter = _CheckedAdapter(max_retries=0, policy=policy, max_read_seconds=max_read_seconds)
     session.mount("http://", adapter)
     session.mount("https://", adapter)
     return session
+
+
+def _redirect_url(current_url, location):
+    """Return the absolute URL that a Location header points to."""
+    try:
+        # http.client decodes headers as Latin-1, but a non-ASCII Location is nearly always UTF-8. requests' own
+        # redirect handling makes the same correction.
+        return urljoin(current_url, location.encode("latin-1").decode("utf-8"))
+    except ValueError as error:
+        raise DisallowedURLError("The URL redirects to an address that could not be parsed.") from error
 
 
 def _host_for_log(url):
@@ -333,7 +388,9 @@ def safe_request(
     the final URL. For GET, its content has been read in full, up to ``max_bytes``. For HEAD, its content is empty.
     Raises ``DisallowedURLError`` if the URL or any redirect breaks the policy, and
     ``requests.exceptions.RequestException`` for network errors, ``ResponseTooLarge`` for oversized bodies and
-    ``requests.exceptions.Timeout`` when reading the body takes longer than ``max_read_seconds`` in total.
+    ``requests.exceptions.Timeout`` when reading one response (headers and body) takes longer than
+    ``max_read_seconds`` in total. The deadline is checked before each socket read, so a read already waiting can
+    overrun it by up to the read timeout.
     ``verify`` is passed to requests for TLS certificate verification; leave it as True outside tests.
     ``policy`` is an ``OutboundPolicy``; the default allows public destinations only.
     """
@@ -346,7 +403,7 @@ def safe_request(
     if verify is True:
         # Proxy settings are ignored, but a private CA bundle set in the environment should still apply
         verify = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or True
-    with _new_session(policy) as session:
+    with _new_session(policy, max_read_seconds) as session:
         adapter = session.get_adapter("https://")
         for hop in range(max_redirects + 1):
             try:
@@ -364,7 +421,7 @@ def safe_request(
                 requests.cookies.extract_cookies_to_jar(session.cookies, prepared, response.raw)
                 # Discard the redirect body without reading it.
                 response.close()
-                current_url = urljoin(current_url, location)
+                current_url = _redirect_url(current_url, location)
                 continue
             if method == "HEAD":
                 # A HEAD response has no body. Its Content-Length describes the GET representation, so the size limit
@@ -388,7 +445,7 @@ def _read_limited(response, max_bytes, max_read_seconds=DEFAULT_MAX_READ_SECONDS
     """Read a streamed response body, refusing bodies larger than ``max_bytes`` or slower than ``max_read_seconds``.
 
     The per-read timeout alone doesn't stop a server that sends a byte just often enough, so there is also an overall
-    deadline.
+    deadline. ``_DeadlineResponse`` applies it to socket reads; the check here also covers time spent decompressing.
     """
     try:
         declared = int(response.headers.get("Content-Length", "0"))
@@ -401,8 +458,7 @@ def _read_limited(response, max_bytes, max_read_seconds=DEFAULT_MAX_READ_SECONDS
     while True:
         if time.monotonic() > deadline:
             raise requests.exceptions.Timeout("Reading the response took too long.")
-        # read1() returns as soon as some data is available, so the deadline is checked between small reads even
-        # when the server sends a Content-Length body slowly. Each read is still bounded by the read timeout.
+        # read1() returns as soon as some data is available, so the size and time limits are checked often.
         chunk = response.raw.read1(64 * 1024, decode_content=True)
         if not chunk:
             break

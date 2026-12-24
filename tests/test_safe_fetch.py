@@ -73,6 +73,20 @@ class _Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return
+        if isinstance(body, list):
+            # Raw bytes written in order, then the last item one byte at a time, slowly
+            self.end_headers()
+            self.close_connection = True
+            try:
+                for part in body[:-1]:
+                    self.wfile.write(part)
+                for value in body[-1]:
+                    self.wfile.write(bytes([value]))
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            except OSError:
+                pass
+            return
         if body == "endless":
             # Sends until the client closes the connection, or 64 MB as a safety limit for the test
             self.end_headers()
@@ -206,6 +220,11 @@ class TestCheckUrl(unittest.TestCase):
         ):
             check_url("http://nowhere.example.test/")
 
+    def test_refuses_hosts_that_are_not_valid_dns_names(self):
+        for host in ["a..b", ".example.test", "a" * 64 + ".example.test"]:
+            with self.subTest(host=host), self.assertRaises(DisallowedURLError):
+                check_url(f"http://{host}/")
+
     def test_allows_public_url(self):
         resolver = fake_getaddrinfo({"news.example.test": [PUBLIC_IP]})
         with mock.patch("socket.getaddrinfo", side_effect=resolver):
@@ -308,6 +327,42 @@ class TestSafeRequestFetching(LocalServerTestCase):
         with self.assertRaises(requests.exceptions.Timeout):
             safe_request("GET", self.url("/drip"), max_read_seconds=0.5)
         self.assertLess(time.monotonic() - started, 2)
+
+    def assert_read_deadline_applies(self, headers, body):
+        _Handler.routes = {"/slow": (200, headers, body)}
+        started = time.monotonic()
+        with self.assertRaises(requests.exceptions.Timeout):
+            safe_request("GET", self.url("/slow"), max_read_seconds=0.5)
+        self.assertLess(time.monotonic() - started, 2)
+
+    # In the next three tests the server keeps sending, but one read call waits for many socket reads.
+    def test_overall_read_deadline_for_compressed_data_that_decodes_to_nothing(self):
+        gzip_header_before_file_name = b"\x1f\x8b\x08\x08\x00\x00\x00\x00\x00\x03"
+        headers = {"Content-Encoding": "gzip", "Content-Length": "9999"}
+        self.assert_read_deadline_applies(headers, [gzip_header_before_file_name, b"a" * 50])
+
+    def test_overall_read_deadline_for_slow_chunk_size_line(self):
+        self.assert_read_deadline_applies({"Transfer-Encoding": "chunked"}, [b"5;", b"a" * 50])
+
+    def test_overall_read_deadline_for_slow_response_headers(self):
+        # Without the blank line that end_headers() adds, the slow bytes are part of the headers
+        with mock.patch.object(_Handler, "end_headers", _Handler.flush_headers):
+            self.assert_read_deadline_applies({}, [b"X-Slow: ", b"a" * 50])
+
+    def test_redirect_with_a_utf8_location(self):
+        # send_header() writes Latin-1, so this puts the UTF-8 bytes of /caf\u00e9 on the wire
+        location = "/caf\u00e9".encode().decode("latin-1")
+        _Handler.routes = {
+            "/start": (302, {"Location": location}, b""),
+            "/caf%C3%A9": (200, {}, b"menu"),
+        }
+        self.assertEqual(safe_request("GET", self.url("/start")).content, b"menu")
+
+    def test_malformed_redirect_is_refused(self):
+        for location in ["http://[broken/", "/caf\u00e9"]:  # the second is Latin-1 on the wire, not UTF-8
+            _Handler.routes = {"/start": (302, {"Location": location}, b"")}
+            with self.subTest(location=location), self.assertRaises(DisallowedURLError):
+                safe_request("GET", self.url("/start"))
 
     def test_interrupted_read_closes_response_and_raises_connection_error(self):
         response = requests.Response()
@@ -706,6 +761,13 @@ class TestHttpsHostnameChecks(unittest.TestCase):
         response = safe_request("GET", f"https://{self.HOSTNAME}:{self.port}/", verify=self.ca_path)
         self.assertEqual(response.text, "secure page")
         self.assertIn(self.HOSTNAME, self.sni_names)
+
+    def test_overall_read_deadline_applies_over_tls(self):
+        _Handler.routes = {"/": (200, {}, "drip")}
+        started = time.monotonic()
+        with self.assertRaises(requests.exceptions.Timeout):
+            safe_request("GET", f"https://{self.HOSTNAME}:{self.port}/", verify=self.ca_path, max_read_seconds=0.5)
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_private_ca_bundle_from_the_environment_is_trusted(self):
         url = f"https://{self.HOSTNAME}:{self.port}/"
