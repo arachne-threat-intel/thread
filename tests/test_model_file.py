@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 import numpy as np
 
+from threadcomponents.handlers.web_api import WebAPI
 from threadcomponents.helpers import model_file
 from threadcomponents.helpers.model_file import CHECKSUM_SUFFIX, UntrustedModelError, load_models, save_models
 from threadcomponents.service.ml_svc import MLService
@@ -89,6 +90,15 @@ class TestModelFile(IsolatedAsyncioTestCase):
                 await self.ml_svc.update_pickle_file(["T0001"], TECH_LIST, TECHNIQUES)
             unpickler.assert_not_called()
         self.assertEqual(self.read(), bytes(data), "The refused file was replaced.")
+
+    async def test_app_does_not_start_with_a_changed_file(self):
+        """Tests that Thread checks the models file as it starts, and stops before anything else if it was changed."""
+        save_models(self.path, {"T0001": 1})
+        self.write(b"changed")
+        web_api = AsyncMock(ml_svc=self.ml_svc)
+        with self.assertLogs(level="CRITICAL"), self.assertRaises(UntrustedModelError):
+            await WebAPI.pre_launch_init(web_api)
+        web_api.token_svc.init.assert_not_called()
 
     def test_missing_or_empty_checksum_is_refused(self):
         """Tests that a models file without a recorded checksum is refused."""
