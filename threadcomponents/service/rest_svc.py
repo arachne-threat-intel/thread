@@ -84,6 +84,7 @@ class RestService:
         # The output of the attack-data-updates from data_svc
         attack_data = self.attack_data_svc.fetch_flattened_attack_data()
         await self.data_svc.update_db_with_flattened_attack_data(attack_data=attack_data)
+        await self.data_svc.save_replacement_attacks(self.attack_data_svc.retired_attacks)
         self.attack_data_svc.update_json_tech_with_flattened_attack_data(attack_data=attack_data)
 
     def get_queue_for_user(self, token=None):
@@ -468,8 +469,13 @@ class RestService:
             self.attack_data_svc.list_of_techs, self.attack_data_svc.json_tech
         )
 
+        # Keep using any models for retired techniques until the models are rebuilt, as a replacement may not have a model
+        # yet. What they find is saved as the replacement (see ReportRepository.get_current_attack())
+        current_tids = {tech["id"] for tech in self.attack_data_svc.json_tech.values()}
+        replaced_tids = await self.dao.get_column_as_list(table="similar_words", column="similar_word")
+        retired_techs = [(tid, tid) for tid in sorted((model_dict.keys() & set(replaced_tids)) - current_tids)]
         ml_analyzed_html = await self.ml_svc.analyze_html(
-            self.attack_data_svc.list_of_techs, model_dict, html_sentences
+            self.attack_data_svc.list_of_techs + retired_techs, model_dict, html_sentences
         )
         regex_patterns = await self.dao.get("regex_patterns")
         reg_analyzed_html = self.reg_svc.analyze_html(regex_patterns, html_sentences)
