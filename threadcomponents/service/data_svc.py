@@ -110,7 +110,6 @@ class DataService:
 
         cur_attacks = await self.dao.get_dict_value_as_key("uid", table="attack_uids", columns=["name", "inactive"])
         cur_uids = set(cur_attacks.keys())
-        retrieved_uids = set(attack_data.keys())
         name_changes = []
 
         for attack_uid, attack_item in attack_data.items():
@@ -160,17 +159,6 @@ class DataService:
                         "attack_uids", where={"uid": attack_uid}, data={"inactive": self.dao.db_false_val}
                     )
 
-        # Inactive attack IDs have been calculated by using what is in the database currently
-        # Update the database entries to be inactive if not already flagged as such
-        already_inactive = await self.dao.raw_select(
-            f"SELECT uid FROM attack_uids WHERE inactive = {self.dao.db_true_val}", single_col=True
-        )
-
-        inactive_attacks = (cur_uids - retrieved_uids) - set(already_inactive)
-        # TODO: Could just do a mass update like `UPDATE attack_uids SET inactive = true WHERE uid IN (blah, blah, blah, blah)`
-        for inactive_id in inactive_attacks:
-            await self.dao.update("attack_uids", where={"uid": inactive_id}, data={"inactive": self.dao.db_true_val})
-
         db_items = await self.dao.get("attack_uids")
         db_item_count = len(db_items)
         logger.info(f"[!] DB Item Count: {db_item_count}")
@@ -191,6 +179,42 @@ class DataService:
         for x in attack_item[related_data_type]:
             data = {"attack_uid": attack_uid, db_column_name: defang_text(x)}
             await self.dao.insert_generate_uid(db_table_name, data)
+
+    async def set_retired_attacks_inactive(self, retired_attacks):
+        """
+        Function to flag retired attacks as inactive. An attack that is only missing from the data is left as it is, as
+        the data may be incomplete.
+        :param retired_attacks: The retired attacks as given by AttackDataService.find_retired_attacks()
+        """
+        for attack in await self.get_techniques():
+            if attack["uid"] in retired_attacks:
+                await self.dao.update(
+                    "attack_uids", where={"uid": attack["uid"]}, data={"inactive": self.dao.db_true_val}
+                )
+
+    async def save_replacement_attacks(self, retired_attacks):
+        """
+        Function to save which current attack replaces each retired one, for when suggestions are saved.
+        The retired TID is saved as a similar-word of its replacement, e.g. T1574.002 for T1574.001.
+        :param retired_attacks: The retired attacks as given by AttackDataService.find_retired_attacks()
+        """
+        current_uids = {attack["uid"] for attack in await self.get_techniques()}
+        saved = {(row["similar_word"], row["attack_uid"]) for row in await self.dao.get("similar_words")}
+        sql_list = []
+        for retired in retired_attacks.values():
+            tid, replacement = retired["tid"], retired["replacement"]
+            if (replacement not in current_uids) or ((tid, replacement) in saved):
+                continue
+            # The replacement may have changed since the last update
+            sql_list.append(await self.dao.delete("similar_words", {"similar_word": tid}, return_sql=True))
+            data = {"attack_uid": replacement, "similar_word": tid}
+            sql_list.append(await self.dao.insert_generate_uid("similar_words", data, return_sql=True))
+        # Both DB engines log the cause of a failure and return False
+        if sql_list and not await self.dao.run_sql_list(sql_list=sql_list):
+            logger.error(
+                "Could not save which techniques replace retired techniques. Until the next successful update of the "
+                "attack data, suggestions of retired techniques may be dropped instead of replaced."
+            )
 
     async def insert_attack_json_data(self, buildfile):
         """
@@ -794,11 +818,11 @@ class DataService:
         return await self.dao.raw_select(select_join_query, parameters=(sentence_id,))
 
     async def get_report_unique_techniques_count(self, report_id) -> int:
-        """Function to return the amount of unique techniques found in a report."""
+        """Function to return the amount of unique, current techniques found in a report."""
         count_query = (
             "SELECT COUNT(DISTINCT(attack_uid)) AS count "
-            "FROM report_sentence_hits "
-            f"WHERE report_uid = {self.dao.db_qparam}"
+            "FROM (report_sentence_hits INNER JOIN attack_uids ON attack_uid = attack_uids.uid) "
+            f"WHERE report_uid = {self.dao.db_qparam} AND inactive = {self.dao.db_false_val}"
         )
         count_query_result = await self.dao.raw_select(count_query, parameters=(report_id,))
         return count_query_result[0]["count"]
