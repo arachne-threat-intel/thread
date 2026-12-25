@@ -151,8 +151,8 @@ class TestRetiredAttacks(ThreadAppTest):
         loop = [technique("T9001", revoked=True), technique("T9002.002", revoked=True)]
         loop += [revoked_by(OLDEST, OLD), revoked_by(OLD, OLDEST)]
         attack_data_svc.fetch_attack_stix_data_json.return_value = {"objects": loop}
-        retired = find_retired(AttackDataService.fetch_attack_stix_data())
-        self.assertEqual({r["replacement"] for r in retired.values()}, {None})
+        with self.assertLogs("threadcomponents.service.attack_data_svc", level="ERROR"):
+            self.assertEqual(find_retired(AttackDataService.fetch_attack_stix_data()), {})
 
     async def test_retired_suggestions(self):
         """Function to test that a retired technique is suggested as its replacement, or not at all."""
@@ -178,32 +178,92 @@ class TestRetiredAttacks(ThreadAppTest):
         await self.update_attack_data()
         self.assertEqual((await self.save_suggestions(["T9002.002", "T9003"]))[1], ["T9002.001"])
 
-    async def test_analysis_with_old_models_file(self):
-        """Function to test what models for retired techniques find is saved as the replacement until a rebuild."""
-        await self.update_attack_data()
+    async def analyse_report(self, *sentences):
+        """Analyses a report with the given sentences; returns the TIDs saved for each one."""
         report = {"uid": str(uuid4()), "title": "Old models", "url": "old.models.test", "current_status": "queue"}
         await self.db.insert("reports", report)
         self.rest_svc.get_queue_for_user().append(report["url"])
-        sentence = {"text": "A sentence", "html": "A sentence", "tag": "p", "ml_techniques_found": []}
-        sentence["reg_techniques_found"] = []
-        # The replacement has no model of its own
-        model_dict = {tid: (tid, None) for tid in ["T9002.002", "T9003"]}
+        html = [
+            {"text": s, "html": s, "tag": "p", "ml_techniques_found": [], "reg_techniques_found": []} for s in sentences
+        ]
         self.create_patch(
             target=self.web_svc,
             attribute="map_all_html",
-            new=AsyncMock(return_value=([], MagicMock(text="A sentence"))),
+            new=AsyncMock(return_value=([], MagicMock(text="A report"))),
         )
-        self.create_patch(target=self.token_svc, attribute="tokenize_sentence", return_value=[sentence])
+        self.create_patch(target=self.token_svc, attribute="tokenize_sentence", return_value=html)
+        await self.rest_svc.start_analysis(criteria=report)
+        saved = await self.db.get("report_sentences", equal={"report_uid": report["uid"]})
+        hits = await self.db.get("report_sentence_hits", equal={"report_uid": report["uid"]})
+        return {s["text"]: {hit["attack_tid"] for hit in hits if hit["sentence_id"] == s["uid"]} for s in saved}
+
+    def use_models(self, *tids):
+        """Sets the models file to have models for the given TIDs only, which match every sentence."""
+        model_dict = {tid: (tid, None) for tid in tids}
         self.create_patch(
             target=self.ml_svc, attribute="build_pickle_file", new=AsyncMock(return_value=(False, model_dict))
         )
         self.create_patch(target=self.ml_svc, attribute="analyze_document", new=AsyncMock(return_value=[True]))
+
+    async def test_analysis_with_old_models_file(self):
+        """Function to test what models for retired techniques find is saved as the replacement until a rebuild."""
+        await self.update_attack_data()
+        # The replacement has no model of its own
+        self.use_models("T9002.002", "T9003")
         analyze_html = self.create_patch(target=self.ml_svc, attribute="analyze_html", wraps=self.ml_svc.analyze_html)
-        await self.rest_svc.start_analysis(criteria=report)
+        self.assertEqual(await self.analyse_report("A sentence"), {"A sentence": {"T9002.001"}})
         # There is no use for the model of a technique without a replacement
         self.assertEqual(analyze_html.call_args.args[0], [*self.attack_data_svc.list_of_techs, ("T9002.002",) * 2])
-        hits = await self.db.get("report_sentence_hits", equal={"report_uid": report["uid"]})
-        self.assertEqual([hit["attack_tid"] for hit in hits], ["T9002.001"])
+
+    async def test_analysis_with_replacements_from_dictionary(self):
+        """Function to test the attack dictionary's replacements are used if the database has none."""
+        dictionary = {CURRENT: {**dictionary_entry("T9002.001", []), "replaces": ["T9001", "T9002.002"]}}
+        self.attack_data_svc.json_tech = dictionary
+        self.attack_data_svc.set_internal_attack_data(load_attack_dict=False)
+        self.use_models("T9001", "T9003")
+        # The database still has the retired techniques as current, as it does if it was built offline
+        self.assertEqual(await self.analyse_report("Offline"), {"Offline": {"T9002.001"}})
+
+        # A replacement saved by an update is used instead, as it may be newer
+        await self.db.insert_generate_uid("similar_words", {"attack_uid": OTHER, "similar_word": "T9001"})
+        await self.db.update("attack_uids", where={"uid": OLDEST}, data={"inactive": 1})
+        self.assertEqual(await self.analyse_report("Updated"), {"Updated": {"T9004"}})
+        await self.db.delete("similar_words", {"similar_word": "T9001"})
+
+        # Without the replacement in the database, only suggest the retired technique if the database has it as current
+        dictionary[CURRENT]["id"] = "T9005"
+        self.attack_data_svc.set_internal_attack_data(load_attack_dict=False)
+        self.assertEqual(await self.analyse_report("Inactive"), {"Inactive": set()})
+        await self.db.update("attack_uids", where={"uid": OLDEST}, data={"inactive": 0})
+        self.assertEqual(await self.analyse_report("Old database"), {"Old database": {"T9001"}})
+
+    async def test_offline_analysis_with_bundled_files(self):
+        """Function to test the bundled dictionary and models on a database built offline from MITRE's file."""
+        techniques = {
+            "T1562.001": "Disable or Modify Tools",
+            "T1685": "Disable or Modify Tools",
+            "T1070.001": "Clear Windows Event Logs",
+            "T1685.005": "Clear Windows Event Logs",
+        }
+        for tid, name in techniques.items():
+            await self.db.insert("attack_uids", {"uid": str(uuid4()), "tid": tid, "name": name})
+        self.attack_data_svc.set_internal_attack_data()
+        security_tools = "The attackers disabled Windows Defender and other security tools."
+        event_logs = "They cleared the Windows event logs."
+        found = await self.analyse_report(security_tools, event_logs)
+        self.assertEqual(found, {security_tools: {"T1685"}, event_logs: {"T1685.005"}})
+
+    async def test_analysis_while_building_offline(self):
+        """Function to test a report can be analysed when json_file is MITRE's file, to build the database offline."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "enterprise-attack.json")
+            bundle = {"type": "bundle", "id": f"bundle--{uuid4()}", "objects": attack_release()}
+            Path(path).write_text(json.dumps(bundle))
+            await self.data_svc.insert_attack_json_data(path)
+            service = AttackDataService(attack_file_settings={"filepath": path})
+        self.create_patch(target=self.rest_svc, attribute="attack_data_svc", new=service)
+        self.use_models("T9002.002")
+        self.assertEqual(await self.analyse_report("A sentence"), {"A sentence": set()})
 
     async def test_replacements_saved_once_and_kept_up_to_date(self):
         """Function to test repeated updates do not duplicate replacements, and that a changed one is replaced."""
@@ -262,6 +322,26 @@ class TestRetiredAttacks(ThreadAppTest):
         sentence, saved_tids = await self.save_suggestions(["T9002.002", "T9003", "T9004"])
         self.assertEqual(saved_tids, ["T9002.001", "T9004"])
         self.assertEqual(await self.data_svc.get_report_unique_techniques_count(sentence["report_uid"]), 2)
+
+    async def test_revoked_technique_without_replacement_is_kept(self):
+        """Function to test that a technique is not retired by data that is missing its replacement, or the link to it."""
+        examples = self.attack_data_svc.json_tech[OLD]["example_uses"]
+        complete = attack_release()
+        for missing in [CURRENT, "revoked-by"]:
+            with self.subTest(missing=missing):
+                objects = [o for o in complete if missing not in (o["id"], o.get("relationship_type"))]
+                with self.assertLogs("threadcomponents.service.attack_data_svc", level="ERROR") as logs:
+                    await self.update_attack_data(objects)
+                self.assertIn("2 revoked attacks have no current replacement", logs.output[0])
+                # T9003 is deprecated, not revoked, so is not expected to have a replacement
+                self.assertEqual(set(self.attack_data_svc.json_tech), {OLDEST, OLD, CURRENT, OTHER})
+                self.assertEqual(self.attack_data_svc.json_tech[OLD]["example_uses"], examples)
+                self.assertEqual((await self.save_suggestions(["T9002.002", "T9003"]))[1], ["T9002.002"])
+        # The next complete update retires them
+        await self.update_attack_data(complete)
+        self.assertEqual(set(self.attack_data_svc.json_tech), {CURRENT, OTHER})
+        self.assertLessEqual(set(examples), set(self.attack_data_svc.json_tech[CURRENT]["example_uses"]))
+        self.assertEqual((await self.save_suggestions(["T9002.002"]))[1], ["T9002.001"])
 
     async def test_data_without_techniques_is_refused(self):
         """Function to test that data with no current techniques changes nothing and is logged as an error."""

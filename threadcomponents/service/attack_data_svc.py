@@ -57,6 +57,8 @@ class AttackDataService:
         self.list_of_techs = []
         # Attacks that MITRE has retired: {attack UID: {"tid": its TID, "replacement": UID of current attack or None}}
         self.retired_attacks = {}
+        # The replacements noted in the attack dictionary: {retired TID: TID of current attack}
+        self.replacements = {}
         # The ATT&CK release our data is from, e.g. '20.2'; None if not known
         self.attack_version = None
 
@@ -79,6 +81,9 @@ class AttackDataService:
                 self.attack_version = version_f.read().strip() or None
 
         self.list_of_legacy, self.list_of_techs = self.ml_and_reg_split(self.json_tech)
+        # If building the DB offline, this can be MITRE's own file, where the values are not attacks
+        attacks = [attack for attack in self.json_tech.values() if isinstance(attack, dict)]
+        self.replacements = {retired: attack["id"] for attack in attacks for retired in attack.get("replaces", [])}
 
     def fetch_flattened_attack_data(self):
         """
@@ -112,14 +117,18 @@ class AttackDataService:
 
     @staticmethod
     def find_retired_attacks(stix_memory_store):
-        """Function to retrieve the attacks MITRE has retired, and any current attack that replaces each."""
+        """
+        Function to retrieve the attacks MITRE has retired, and any current attack that replaces each.
+        MITRE only revokes an attack when another replaces it, so a revoked attack without a replacement means the data is
+        incomplete: it is left out, so that nothing changes for it until the data is complete.
+        """
         attacks = {}
         for attack_type in ["attack-pattern", "malware", "tool"]:
             attacks.update({a["id"]: a for a in stix_memory_store.query(Filter("type", "=", attack_type))})
         revocations = stix_memory_store.query(Filter("relationship_type", "=", "revoked-by"))
         replaced_by = {r["source_ref"]: r["target_ref"] for r in revocations}
 
-        retired_attacks = {}
+        retired_attacks, incomplete = {}, []
         for attack_uid, attack in attacks.items():
             if not attack_data_reject(attack):
                 continue
@@ -130,7 +139,15 @@ class AttackDataService:
                 replacement = replaced_by.get(replacement)
             if replacement in seen or replacement not in attacks:
                 replacement = None
+            if attack.get("revoked") and not replacement:
+                incomplete.append(attack_data_get_tid(attack))
+                continue
             retired_attacks[attack_uid] = {"tid": attack_data_get_tid(attack), "replacement": replacement}
+        if incomplete:
+            logger.error(
+                f"The ATT&CK data is incomplete: {len(incomplete)} revoked attacks have no current replacement, so they "
+                f"will not be retired until a complete update: {', '.join(sorted(incomplete))}"
+            )
         return retired_attacks
 
     @staticmethod

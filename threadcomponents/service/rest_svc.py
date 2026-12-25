@@ -472,12 +472,25 @@ class RestService:
 
         # Keep using any models for retired techniques until the models are rebuilt, as a replacement may not have a model
         # yet. What they find is saved as the replacement (see ReportRepository.get_current_attack())
-        current_tids = {tech["id"] for tech in self.attack_data_svc.json_tech.values()}
-        replaced_tids = await self.dao.get_column_as_list(table="similar_words", column="similar_word")
-        retired_techs = [(tid, tid) for tid in sorted((model_dict.keys() & set(replaced_tids)) - current_tids)]
+        attack_data_svc = self.attack_data_svc
+        current_tids = {tid for tid, _name in attack_data_svc.list_of_techs} | set(attack_data_svc.list_of_legacy)
+        replaced_tids = set(await self.dao.get_column_as_list(table="similar_words", column="similar_word"))
+        # Only an online update saves replacements in the database: if it has none (e.g. an offline installation), use those
+        # in the attack dictionary. If it is too old to have the replacement, what it has for the technique is suggested
+        db_tids = {attack["tid"] for attack in await self.data_svc.get_techniques()}
+        replacements = {
+            retired_tid: tid
+            for retired_tid, tid in attack_data_svc.replacements.items()
+            if retired_tid not in replaced_tids and tid in db_tids
+        }
+        retired_tids = model_dict.keys() & (replaced_tids | attack_data_svc.replacements.keys())
+        retired_techs = [(tid, tid) for tid in sorted(retired_tids - current_tids)]
         ml_analyzed_html = await self.ml_svc.analyze_html(
-            self.attack_data_svc.list_of_techs + retired_techs, model_dict, html_sentences
+            attack_data_svc.list_of_techs + retired_techs, model_dict, html_sentences
         )
+        for sentence in ml_analyzed_html:
+            found = sentence["ml_techniques_found"]
+            sentence["ml_techniques_found"] = [(replacements.get(tid, tid), name) for tid, name in found]
         regex_patterns = await self.dao.get("regex_patterns")
         reg_analyzed_html = self.reg_svc.analyze_html(regex_patterns, html_sentences)
 
