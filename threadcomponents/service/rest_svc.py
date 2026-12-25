@@ -84,6 +84,7 @@ class RestService:
         # The output of the attack-data-updates from data_svc
         attack_data = self.attack_data_svc.fetch_flattened_attack_data()
         await self.data_svc.update_db_with_flattened_attack_data(attack_data=attack_data)
+        await self.data_svc.set_retired_attacks_inactive(self.attack_data_svc.retired_attacks)
         await self.data_svc.save_replacement_attacks(self.attack_data_svc.retired_attacks)
         self.attack_data_svc.update_json_tech_with_flattened_attack_data(attack_data=attack_data)
 

@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+from copy import deepcopy
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -244,9 +245,44 @@ class TestRetiredAttacks(ThreadAppTest):
         self.assertEqual([call.args[0] for call in build_models.call_args_list], ["T9002.001"])
 
     async def test_techniques_missing_from_data_are_kept(self):
-        """Function to test only techniques MITRE marks as retired are removed, in case the data is incomplete."""
+        """Function to test only techniques MITRE marks as retired are affected, in case the data is incomplete."""
         await self.update_attack_data([technique("T9004")])
         self.assertEqual(set(self.attack_data_svc.json_tech), set(UIDS.values()))
+        self.assertEqual((await self.save_suggestions(["T9002.001", "T9004"]))[1], ["T9002.001", "T9004"])
+
+        # The same applies once some techniques have been retired: a missing replacement can still be suggested
+        await self.update_attack_data()
+        await self.update_attack_data([technique("T9004")])
+        self.assertEqual(set(self.attack_data_svc.json_tech), {CURRENT, OTHER})
+        sentence, saved_tids = await self.save_suggestions(["T9002.002", "T9003", "T9004"])
+        self.assertEqual(saved_tids, ["T9002.001", "T9004"])
+        self.assertEqual(await self.data_svc.get_report_unique_techniques_count(sentence["report_uid"]), 2)
+
+    async def test_data_without_techniques_is_refused(self):
+        """Function to test that data with no current techniques changes nothing and is logged as an error."""
+        await self.update_attack_data()
+
+        async def current_state():
+            tables = [await self.db.get(table) for table in ["attack_uids", "similar_words"]]
+            service = self.attack_data_svc
+            return tables, service.json_tech, service.retired_attacks, service.attack_version
+
+        before = deepcopy(await current_state())
+        software = {**technique("T9004"), "type": "tool", "id": f"tool--{uuid4()}"}
+        collection = attack_release("99.0")[0]
+        for objects in [[], [collection], [collection, software], [collection, technique("T9004", revoked=True)]]:
+            with self.subTest(objects=objects):
+                attack_data_svc.fetch_attack_stix_data_json.return_value = {"objects": objects}
+                with self.assertLogs("threadcomponents.service.attack_data_svc", level="ERROR"):
+                    await self.rest_svc.fetch_and_update_attack_data()
+                self.assertEqual(await current_state(), before)
+
+    async def test_failed_save_of_replacements_is_logged(self):
+        """Function to test that a database failure when saving replacements is not silent."""
+        self.create_patch(target=self.dao, attribute="run_sql_list", new=AsyncMock(return_value=False))
+        with self.assertLogs("threadcomponents.service.data_svc", level="ERROR") as logs:
+            await self.update_attack_data()
+        self.assertIn("replace retired techniques", logs.output[0])
 
     async def test_unique_techniques_count(self):
         """Function to test that retired techniques do not count towards the minimum for a report."""

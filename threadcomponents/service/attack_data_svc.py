@@ -86,6 +86,11 @@ class AttackDataService:
         Further reading on approach: https://github.com/arachne-threat-intel/thread/pull/27#issuecomment-1047456689
         """
         stix_memory_store = self.fetch_attack_stix_data()
+        techniques = stix_memory_store.query(Filter("type", "=", "attack-pattern"))
+        if all(attack_data_reject(technique) for technique in techniques):
+            # Returning no attacks, and keeping what we know about retired ones, means the update changes nothing
+            logger.error("The ATT&CK data has no current techniques, so it will not be used: keeping existing data.")
+            return {}
         self.retired_attacks = self.find_retired_attacks(stix_memory_store)
         self.attack_version = self.find_attack_version(stix_memory_store) or self.attack_version
         return self.flatten_attack_stix_data(stix_memory_store)
