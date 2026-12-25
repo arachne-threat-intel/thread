@@ -1,7 +1,9 @@
 import json
 import os
+import pickle
 import tempfile
 from copy import deepcopy
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -237,6 +239,8 @@ class TestRetiredAttacks(ThreadAppTest):
         self.assertEqual(
             json_tech[CURRENT]["example_uses"], [f"current {i}" for i in range(6)] + ["shared", "oldest", "old"]
         )
+        self.assertEqual(json_tech[CURRENT]["replaces"], ["T9001", "T9002.002"])
+        self.assertNotIn("replaces", json_tech[OTHER])
         # The replacement now has enough examples for a model
         self.assertEqual(self.attack_data_svc.list_of_techs, [("T9002.001", "Name of T9002.001")])
 
@@ -252,8 +256,9 @@ class TestRetiredAttacks(ThreadAppTest):
 
         # The same applies once some techniques have been retired: a missing replacement can still be suggested
         await self.update_attack_data()
-        await self.update_attack_data([technique("T9004")])
+        await self.update_attack_data([technique("T9004"), technique("T9001", revoked=True), revoked_by(OLDEST, OLD)])
         self.assertEqual(set(self.attack_data_svc.json_tech), {CURRENT, OTHER})
+        self.assertEqual(self.attack_data_svc.json_tech[CURRENT]["replaces"], ["T9001", "T9002.002"])
         sentence, saved_tids = await self.save_suggestions(["T9002.002", "T9003", "T9004"])
         self.assertEqual(saved_tids, ["T9002.001", "T9004"])
         self.assertEqual(await self.data_svc.get_report_unique_techniques_count(sentence["report_uid"]), 2)
@@ -283,6 +288,32 @@ class TestRetiredAttacks(ThreadAppTest):
         with self.assertLogs("threadcomponents.service.data_svc", level="ERROR") as logs:
             await self.update_attack_data()
         self.assertIn("replace retired techniques", logs.output[0])
+
+    async def test_rebuilt_model_replaces_retired_models(self):
+        """Function to test a retired technique's model is removed when, and only when, its replacement is rebuilt."""
+        await self.update_attack_data()
+        old_models = {tid: f"old {tid}" for tid in ["T9001", "T9002.002", "T9003", "T9004"]}
+        build_models = self.create_patch(target=self.ml_svc, attribute="build_models", new=AsyncMock())
+        techs = (self.attack_data_svc.list_of_techs, self.attack_data_svc.json_tech)
+
+        for rebuilding, built_model, expected in [
+            # The new model did not score well enough: nothing is saved, so we keep the models we have
+            (["T9002.001"], None, None),
+            # Rebuilding a different technique
+            (["T9004"], "new", {**old_models, "T9004": "new"}),
+            (["T9002.001"], "new", {"T9002.001": "new", "T9003": "old T9003", "T9004": "old T9004"}),
+        ]:
+            with self.subTest(rebuilding=rebuilding, built_model=built_model), tempfile.TemporaryDirectory() as folder:
+                models_file = Path(folder, "models.p")
+                self.create_patch(target=self.ml_svc, attribute="dict_loc", new=str(models_file))
+                self.create_patch(
+                    target=self.ml_svc, attribute="get_pre_saved_models", return_value=(models := old_models.copy())
+                )
+                build_models.return_value = built_model
+                await self.ml_svc.update_pickle_file(rebuilding, *techs, model_score_threshold=0.9)
+                saved = pickle.loads(models_file.read_bytes()) if models_file.exists() else None
+                self.assertEqual(saved, expected)
+                self.assertEqual(models, expected or old_models)
 
     async def test_unique_techniques_count(self):
         """Function to test that retired techniques do not count towards the minimum for a report."""

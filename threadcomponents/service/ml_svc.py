@@ -144,6 +144,7 @@ class MLService:
     async def update_pickle_file(self, techs_to_rebuild, list_of_techs, techniques, model_score_threshold=None):
         """
         Updates the current classification models with the new attacks.
+        If a technique has a 'replaces' list of retired techniques, their models are removed once it has a new model.
 
         :param techs_to_rebuild: List of new techniques to add to the models
         :param list_of_techs: List of ALL techniques including the new ones
@@ -162,6 +163,11 @@ class MLService:
 
             if built_model:
                 current_dict[tech] = built_model
+                # The new model takes over from any models of retired techniques that this technique replaces
+                for technique in techniques.values():
+                    if technique["id"] == tech:
+                        for retired_tid in technique.get("replaces", []):
+                            current_dict.pop(retired_tid, None)
             else:
                 failed_to_update.append(tech)
 

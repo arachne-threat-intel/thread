@@ -320,6 +320,15 @@ class AttackDataService:
 
         # Use a new dictionary as a report being analysed could be looping through the current one
         self.json_tech = {uid: item for uid, item in self.json_tech.items() if uid not in retired_uids}
+
+        # Note which retired attacks an attack replaces: MLService removes their models when it rebuilds the replacement's
+        # Add to what was noted before, as the data may be incomplete; leave out any attack that is current again
+        current_tids = {attack_item["id"] for attack_item in self.json_tech.values()}
+        for retired in self.retired_attacks.values():
+            replacement = self.json_tech.get(retired["replacement"])
+            if replacement:
+                replaces = {*replacement.get("replaces", []), retired["tid"]} - current_tids
+                replacement["replaces"] = sorted(replaces)
         return len(retired_uids)
 
     @staticmethod
