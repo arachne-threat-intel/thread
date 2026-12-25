@@ -2298,6 +2298,9 @@
     "similar_words": [
       "Scheduled Task",
       "Scheduled Task/Job"
+    ],
+    "replaces": [
+      "T1168"
     ]
   },
   "attack-pattern--389735f1-f21c-4208-b8f0-f8031e7169b8": {
@@ -6073,6 +6076,9 @@
     "similar_words": [
       "Third-party Software",
       "Software Deployment Tools"
+    ],
+    "replaces": [
+      "T1017"
     ]
   },
   "attack-pattern--92d7da27-2d91-488e-a00c-059dc162766d": {
@@ -7288,6 +7294,9 @@
     "similar_words": [
       "Standard Non-Application Layer Protocol",
       "Non-Application Layer Protocol"
+    ],
+    "replaces": [
+      "T1094"
     ]
   },
   "attack-pattern--c32f7008-9fea-41f7-8366-5eb9b74bd896": {
@@ -10335,7 +10344,10 @@
       "Darkmoon"
     ],
     "description": "[PoisonIvy](https://attack.mitre.org/software/S0012) is a popular remote access tool (RAT) that has been used by many groups.(Citation: FireEye Poison Ivy)(Citation: Symantec Elderwood Sept 2012)(Citation: Symantec Darkmoon Aug 2005)",
-    "example_uses": []
+    "example_uses": [],
+    "replaces": [
+      "S0209"
+    ]
   },
   "malware--0a9c51e0-825d-4b9b-969d-ce86ed8ce3c3": {
     "id": "S0177",
@@ -12779,7 +12791,10 @@
     "similar_words": [
       "Extra Window Memory Injection"
     ],
-    "id": "T1055.011"
+    "id": "T1055.011",
+    "replaces": [
+      "T1181"
+    ]
   },
   "attack-pattern--005a06c6-14bf-4118-afa0-ebcd8aebb0c9": {
     "name": "Scheduled Task",
@@ -13323,7 +13338,10 @@
     "similar_words": [
       "Rundll32"
     ],
-    "id": "T1218.011"
+    "id": "T1218.011",
+    "replaces": [
+      "T1085"
+    ]
   },
   "attack-pattern--0470e792-32f8-46b0-a351-652bc35e9336": {
     "name": "Container and Resource Discovery",
@@ -13546,7 +13564,10 @@
     "similar_words": [
       "Revert Cloud Instance"
     ],
-    "id": "T1578.004"
+    "id": "T1578.004",
+    "replaces": [
+      "T1536"
+    ]
   },
   "attack-pattern--09312b1a-c3c6-4b45-9844-3ccc78e5d82f": {
     "name": "Gather Victim Host Information",
@@ -13859,7 +13880,10 @@
     "similar_words": [
       "Disk Structure Wipe"
     ],
-    "id": "T1561.002"
+    "id": "T1561.002",
+    "replaces": [
+      "T1487"
+    ]
   },
   "attack-pattern--0bda01d5-4c1d-4062-8ee2-6872334383c3": {
     "name": "Direct Network Flood",
@@ -14259,7 +14283,10 @@
     "similar_words": [
       "PowerShell Profile"
     ],
-    "id": "T1546.013"
+    "id": "T1546.013",
+    "replaces": [
+      "T1504"
+    ]
   },
   "attack-pattern--0f4a0c76-ab2d-4cb0-85d3-3f0efb8cba0d": {
     "name": "JavaScript",
@@ -14385,7 +14412,10 @@
     "similar_words": [
       "LC_LOAD_DYLIB Addition"
     ],
-    "id": "T1546.006"
+    "id": "T1546.006",
+    "replaces": [
+      "T1161"
+    ]
   },
   "attack-pattern--10ffac09-e42d-4f56-ab20-db94c67d76ff": {
     "name": "Steal Web Session Cookie",
@@ -14468,7 +14498,10 @@
     "similar_words": [
       "Domain Generation Algorithms"
     ],
-    "id": "T1568.002"
+    "id": "T1568.002",
+    "replaces": [
+      "T1483"
+    ]
   },
   "attack-pattern--11f29a39-0942-4d62-92b6-fe236cf3066e": {
     "name": "Double File Extension",
@@ -14564,7 +14597,10 @@
     "similar_words": [
       "Bypass User Account Control"
     ],
-    "id": "T1548.002"
+    "id": "T1548.002",
+    "replaces": [
+      "T1088"
+    ]
   },
   "attack-pattern--132d5b37-aac5-4378-a8dc-3127b18a73dc": {
     "name": "Internet Connection Discovery",
@@ -14620,7 +14656,11 @@
     "similar_words": [
       "Sudo and Sudo Caching"
     ],
-    "id": "T1548.003"
+    "id": "T1548.003",
+    "replaces": [
+      "T1169",
+      "T1206"
+    ]
   },
   "attack-pattern--143c0cbb-a297-4142-9624-87ffc778980b": {
     "name": "Archive via Custom Method",
@@ -14782,7 +14822,10 @@
     "similar_words": [
       "System Firmware"
     ],
-    "id": "T1542.001"
+    "id": "T1542.001",
+    "replaces": [
+      "T1019"
+    ]
   },
   "attack-pattern--16cdd21f-da65-4e4f-bc04-dd7d198c7b26": {
     "name": "Search Victim-Owned Websites",
@@ -14829,7 +14872,10 @@
     "similar_words": [
       "Services Registry Permissions Weakness"
     ],
-    "id": "T1574.011"
+    "id": "T1574.011",
+    "replaces": [
+      "T1058"
+    ]
   },
   "attack-pattern--17fd695c-b88c-455a-a3d1-43b6cb728532": {
     "name": "DNS/Passive DNS",
@@ -14994,7 +15040,10 @@
     "similar_words": [
       "Cloud Instance Metadata API"
     ],
-    "id": "T1552.005"
+    "id": "T1552.005",
+    "replaces": [
+      "T1522"
+    ]
   },
   "attack-pattern--1a80d097-54df-41d8-9d33-34e755ec5e72": {
     "name": "Securityd Memory",
@@ -15005,7 +15054,10 @@
     "similar_words": [
       "Securityd Memory"
     ],
-    "id": "T1555.002"
+    "id": "T1555.002",
+    "replaces": [
+      "T1167"
+    ]
   },
   "attack-pattern--1b20efbf-8063-4fc3-a07d-b575318a301b": {
     "name": "Group Policy Discovery",
@@ -15041,7 +15093,10 @@
     "similar_words": [
       "Bootkit"
     ],
-    "id": "T1542.003"
+    "id": "T1542.003",
+    "replaces": [
+      "T1067"
+    ]
   },
   "attack-pattern--1bae753e-8e52-4055-a66d-2ead90303ca9": {
     "name": "Mavinject",
@@ -15487,7 +15542,10 @@
     "similar_words": [
       "Stored Data Manipulation"
     ],
-    "id": "T1565.001"
+    "id": "T1565.001",
+    "replaces": [
+      "T1492"
+    ]
   },
   "attack-pattern--1d24cdee-9ea2-4189-b08e-af110bf2435d": {
     "name": "Password Cracking",
@@ -15562,7 +15620,10 @@
     "similar_words": [
       "Keychain"
     ],
-    "id": "T1555.001"
+    "id": "T1555.001",
+    "replaces": [
+      "T1142"
+    ]
   },
   "attack-pattern--1ecb2399-e8ba-4f6b-8ba7-5c27d49405cf": {
     "name": "Boot or Logon Autostart Execution",
@@ -15862,7 +15923,10 @@
     "similar_words": [
       "Dynamic Data Exchange"
     ],
-    "id": "T1559.002"
+    "id": "T1559.002",
+    "replaces": [
+      "T1173"
+    ]
   },
   "attack-pattern--232b7f21-adf9-4b42-b936-b9d6f7df856e": {
     "name": "Malicious File",
@@ -16575,7 +16639,11 @@
     "similar_words": [
       "Windows Service"
     ],
-    "id": "T1543.003"
+    "id": "T1543.003",
+    "replaces": [
+      "T1031",
+      "T1050"
+    ]
   },
   "attack-pattern--29ba5a15-3b7b-4732-b817-65ea8f6468e6": {
     "name": "Fast Flux DNS",
@@ -16875,7 +16943,10 @@
     "similar_words": [
       "Spearphishing Link"
     ],
-    "id": "T1566.002"
+    "id": "T1566.002",
+    "replaces": [
+      "T1192"
+    ]
   },
   "attack-pattern--2bee5ffb-7a7a-4119-b1f2-158151b19ac0": {
     "name": "Application or System Exploitation",
@@ -16902,7 +16973,10 @@
     "similar_words": [
       "InstallUtil"
     ],
-    "id": "T1218.004"
+    "id": "T1218.004",
+    "replaces": [
+      "T1118"
+    ]
   },
   "attack-pattern--2d3f5b3c-54ca-4f4d-bb1f-849346d31230": {
     "name": "Spearphishing Link",
@@ -17180,7 +17254,10 @@
     "similar_words": [
       "Spearphishing Attachment"
     ],
-    "id": "T1566.001"
+    "id": "T1566.001",
+    "replaces": [
+      "T1193"
+    ]
   },
   "attack-pattern--2f41939b-54c3-41d6-8f8b-35f1ec18ed97": {
     "name": "Stripped Payloads",
@@ -17383,7 +17460,12 @@
       "DLL Search Order Hijacking",
       "DLL"
     ],
-    "id": "T1574.001"
+    "id": "T1574.001",
+    "replaces": [
+      "T1038",
+      "T1073",
+      "T1574.002"
+    ]
   },
   "attack-pattern--3120b9fa-23b8-4500-ae73-09494f607b7d": {
     "name": "Proc Filesystem",
@@ -17450,7 +17532,10 @@
     "similar_words": [
       "Gatekeeper Bypass"
     ],
-    "id": "T1553.001"
+    "id": "T1553.001",
+    "replaces": [
+      "T1144"
+    ]
   },
   "attack-pattern--31fe0ba2-62fd-4fd9-9293-4043d84f7fe9": {
     "name": "Drive-by Target",
@@ -17581,7 +17666,10 @@
     "similar_words": [
       "Code Signing"
     ],
-    "id": "T1553.002"
+    "id": "T1553.002",
+    "replaces": [
+      "T1116"
+    ]
   },
   "attack-pattern--3298ce88-1628-43b1-87d9-0b5336b193d7": {
     "name": "Data from Cloud Storage",
@@ -17616,7 +17704,10 @@
     "similar_words": [
       "Runtime Data Manipulation"
     ],
-    "id": "T1565.003"
+    "id": "T1565.003",
+    "replaces": [
+      "T1494"
+    ]
   },
   "attack-pattern--341e222a-a6e3-4f6f-b69c-831d792b1580": {
     "name": "Credentials in Registry",
@@ -17637,7 +17728,10 @@
     "similar_words": [
       "Credentials in Registry"
     ],
-    "id": "T1552.002"
+    "id": "T1552.002",
+    "replaces": [
+      "T1214"
+    ]
   },
   "attack-pattern--34a80bc4-80f2-46e6-94ff-f3265a4b657c": {
     "name": "Break Process Trees",
@@ -17848,7 +17942,10 @@
     "similar_words": [
       "Password Filter DLL"
     ],
-    "id": "T1556.002"
+    "id": "T1556.002",
+    "replaces": [
+      "T1174"
+    ]
   },
   "attack-pattern--379809f6-2fac-42c1-bd2e-e9dee70b27f8": {
     "name": "Terminal Services DLL",
@@ -17874,7 +17971,10 @@
     "similar_words": [
       "AppleScript"
     ],
-    "id": "T1059.002"
+    "id": "T1059.002",
+    "replaces": [
+      "T1155"
+    ]
   },
   "attack-pattern--38eb0c22-6caf-46ce-8869-5964bd735858": {
     "name": "Service Exhaustion Flood",
@@ -17984,7 +18084,10 @@
     "similar_words": [
       "Clear Command History"
     ],
-    "id": "T1070.003"
+    "id": "T1070.003",
+    "replaces": [
+      "T1146"
+    ]
   },
   "attack-pattern--3d1b9d7e-3921-4d25-845a-7d9f15c0da44": {
     "name": "Outlook Rules",
@@ -18320,7 +18423,10 @@
     "similar_words": [
       "Application Shimming"
     ],
-    "id": "T1546.011"
+    "id": "T1546.011",
+    "replaces": [
+      "T1138"
+    ]
   },
   "attack-pattern--435dfb86-2697-4867-85b5-2fef496c0517": {
     "name": "Unsecured Credentials",
@@ -18347,7 +18453,10 @@
     "similar_words": [
       "Port Monitors"
     ],
-    "id": "T1547.010"
+    "id": "T1547.010",
+    "replaces": [
+      "T1013"
+    ]
   },
   "attack-pattern--438c967d-3996-4870-bfc2-3954752a1927": {
     "name": "Clear Mailbox Data",
@@ -18481,7 +18590,10 @@
     "similar_words": [
       "Timestomp"
     ],
-    "id": "T1070.006"
+    "id": "T1070.006",
+    "replaces": [
+      "T1099"
+    ]
   },
   "attack-pattern--4933e63b-9b77-476e-ab29-761bc5b7d15a": {
     "name": "Reflective Code Loading",
@@ -18625,7 +18737,10 @@
     "similar_words": [
       "Shortcut Modification"
     ],
-    "id": "T1547.009"
+    "id": "T1547.009",
+    "replaces": [
+      "T1023"
+    ]
   },
   "attack-pattern--4bc31b94-045b-4752-8920-aebaebdb6470": {
     "name": "Email Account",
@@ -18725,7 +18840,10 @@
     "similar_words": [
       "CMSTP"
     ],
-    "id": "T1218.003"
+    "id": "T1218.003",
+    "replaces": [
+      "T1191"
+    ]
   },
   "attack-pattern--4d2a5b3e-340d-4600-9123-309dd63c9bf8": {
     "name": "SSH Hijacking",
@@ -18736,7 +18854,10 @@
     "similar_words": [
       "SSH Hijacking"
     ],
-    "id": "T1563.001"
+    "id": "T1563.001",
+    "replaces": [
+      "T1184"
+    ]
   },
   "attack-pattern--4f9ca633-15c5-463c-9724-bdcd54fde541": {
     "name": "SMB/Windows Admin Shares",
@@ -18818,7 +18939,10 @@
     "similar_words": [
       "SMB/Windows Admin Shares"
     ],
-    "id": "T1021.002"
+    "id": "T1021.002",
+    "replaces": [
+      "T1077"
+    ]
   },
   "attack-pattern--4fd8a28b-4b3a-4cd6-a8cf-85ba5f824a7f": {
     "name": "Implant Internal Image",
@@ -18897,7 +19021,10 @@
     "similar_words": [
       "Control Panel"
     ],
-    "id": "T1218.002"
+    "id": "T1218.002",
+    "replaces": [
+      "T1196"
+    ]
   },
   "attack-pattern--4ffc1794-ec3b-45be-9e52-42dbcb2af2de": {
     "name": "Network Address Translation Traversal",
@@ -18934,7 +19061,10 @@
     "similar_words": [
       "Security Support Provider"
     ],
-    "id": "T1547.005"
+    "id": "T1547.005",
+    "replaces": [
+      "T1101"
+    ]
   },
   "attack-pattern--51a14c76-dd3b-440b-9c20-2bf91d25a814": {
     "name": "Use Alternate Authentication Material",
@@ -19098,7 +19228,11 @@
     "similar_words": [
       "Archive Collected Data"
     ],
-    "id": "T1560"
+    "id": "T1560",
+    "replaces": [
+      "T1002",
+      "T1022"
+    ]
   },
   "attack-pattern--543fceb5-cb92-40cb-aacf-6913d4db58bc": {
     "name": "SIP and Trust Provider Hijacking",
@@ -19107,7 +19241,10 @@
     "similar_words": [
       "SIP and Trust Provider Hijacking"
     ],
-    "id": "T1553.003"
+    "id": "T1553.003",
+    "replaces": [
+      "T1198"
+    ]
   },
   "attack-pattern--54b4c251-1f0e-4eba-ba6b-dbc7a6f6f06b": {
     "name": "Mail Protocols",
@@ -19284,7 +19421,10 @@
     "similar_words": [
       "Launch Daemon"
     ],
-    "id": "T1543.004"
+    "id": "T1543.004",
+    "replaces": [
+      "T1160"
+    ]
   },
   "attack-pattern--57a3d31a-d04f-4663-b2da-7df8ec3f8c9d": {
     "name": "Cloud Infrastructure Discovery",
@@ -19406,7 +19546,10 @@
     "similar_words": [
       "Credentials from Web Browsers"
     ],
-    "id": "T1555.003"
+    "id": "T1555.003",
+    "replaces": [
+      "T1503"
+    ]
   },
   "attack-pattern--58af3705-8740-4c68-9329-ec015a7013c2": {
     "name": "Path Interception by Search Order Hijacking",
@@ -19506,7 +19649,10 @@
     "similar_words": [
       "Binary Padding"
     ],
-    "id": "T1027.001"
+    "id": "T1027.001",
+    "replaces": [
+      "T1009"
+    ]
   },
   "attack-pattern--5d0d3609-d06d-49e1-b9c9-b544e0c618cb": {
     "name": "Web Shell",
@@ -19588,7 +19734,10 @@
     "similar_words": [
       "Web Shell"
     ],
-    "id": "T1505.003"
+    "id": "T1505.003",
+    "replaces": [
+      "T1100"
+    ]
   },
   "attack-pattern--5d2be8b9-d24c-4e98-83bf-2f5f79477163": {
     "name": "Group Policy Modification",
@@ -19652,7 +19801,10 @@
     "similar_words": [
       "Private Keys"
     ],
-    "id": "T1552.004"
+    "id": "T1552.004",
+    "replaces": [
+      "T1145"
+    ]
   },
   "attack-pattern--60c4b628-4807-4b0b-bbf5-fdac8643c337": {
     "name": "Server",
@@ -19696,7 +19848,10 @@
     "similar_words": [
       "Windows Remote Management"
     ],
-    "id": "T1021.006"
+    "id": "T1021.006",
+    "replaces": [
+      "T1028"
+    ]
   },
   "attack-pattern--613d08bc-e8f4-4791-80b0-c8b974340dfd": {
     "name": "Exfiltration Over Bluetooth",
@@ -19734,7 +19889,10 @@
     "similar_words": [
       "Time Providers"
     ],
-    "id": "T1547.003"
+    "id": "T1547.003",
+    "replaces": [
+      "T1209"
+    ]
   },
   "attack-pattern--63220765-d418-44de-8fae-694b3912317d": {
     "name": "Trap",
@@ -19743,7 +19901,10 @@
     "similar_words": [
       "Trap"
     ],
-    "id": "T1546.005"
+    "id": "T1546.005",
+    "replaces": [
+      "T1154"
+    ]
   },
   "attack-pattern--633a100c-b2c9-41bf-9be5-905c1b16c825": {
     "name": "Dynamic Linker Hijacking",
@@ -19865,7 +20026,10 @@
       "LLMNR/NBT-NS Poisoning and SMB Relay",
       "Name Resolution Poisoning and SMB Relay"
     ],
-    "id": "T1557.001"
+    "id": "T1557.001",
+    "replaces": [
+      "T1171"
+    ]
   },
   "attack-pattern--65f2d882-3f41-4d48-8a06-29af77ec9f90": {
     "name": "LSASS Memory",
@@ -20017,7 +20181,10 @@
     "similar_words": [
       "Setuid and Setgid"
     ],
-    "id": "T1548.001"
+    "id": "T1548.001",
+    "replaces": [
+      "T1166"
+    ]
   },
   "attack-pattern--6836813e-8ec8-4375-b459-abb388cb1a35": {
     "name": "Winlogon Helper DLL",
@@ -20042,7 +20209,10 @@
     "similar_words": [
       "Winlogon Helper DLL"
     ],
-    "id": "T1547.004"
+    "id": "T1547.004",
+    "replaces": [
+      "T1004"
+    ]
   },
   "attack-pattern--68a0c5ed-bee2-4513-830d-5b0d650139bd": {
     "name": "Distributed Component Object Model",
@@ -20247,7 +20417,10 @@
     "similar_words": [
       "Image File Execution Options Injection"
     ],
-    "id": "T1546.012"
+    "id": "T1546.012",
+    "replaces": [
+      "T1183"
+    ]
   },
   "attack-pattern--6e3bd510-6b33-41a4-af80-2d80f3ee0071": {
     "name": "Odbcconf",
@@ -20307,7 +20480,10 @@
     "similar_words": [
       "Process Doppelgänging"
     ],
-    "id": "T1055.013"
+    "id": "T1055.013",
+    "replaces": [
+      "T1186"
+    ]
   },
   "attack-pattern--70857657-bd0b-4695-ad3e-b13f92cac1b4": {
     "name": "Delete Cloud Instance",
@@ -20365,7 +20541,10 @@
     "similar_words": [
       "Accessibility Features"
     ],
-    "id": "T1546.008"
+    "id": "T1546.008",
+    "replaces": [
+      "T1015"
+    ]
   },
   "attack-pattern--7610cada-1499-41a4-b3dd-46467b68d177": {
     "name": "Domain Account",
@@ -20490,7 +20669,10 @@
     "similar_words": [
       "Component Firmware"
     ],
-    "id": "T1542.002"
+    "id": "T1542.002",
+    "replaces": [
+      "T1109"
+    ]
   },
   "attack-pattern--79a4052e-1a89-4b09-aea6-51f1d11fe19c": {
     "name": "Exfiltration Over Symmetric Encrypted Non-C2 Protocol",
@@ -20581,7 +20763,10 @@
     "similar_words": [
       "Pass the Ticket"
     ],
-    "id": "T1550.003"
+    "id": "T1550.003",
+    "replaces": [
+      "T1097"
+    ]
   },
   "attack-pattern--7b50a1d3-4ca7-45d1-989d-a6503f04bfe1": {
     "name": "Container Administration Command",
@@ -20789,7 +20974,12 @@
     "similar_words": [
       "Plist File Modification"
     ],
-    "id": "T1647"
+    "id": "T1647",
+    "replaces": [
+      "T1150",
+      "T1162",
+      "T1547.011"
+    ]
   },
   "attack-pattern--7d57b371-10c2-45e5-b3cc-83a8fb380e4c": {
     "name": "AppCert DLLs",
@@ -20801,7 +20991,10 @@
     "similar_words": [
       "AppCert DLLs"
     ],
-    "id": "T1546.009"
+    "id": "T1546.009",
+    "replaces": [
+      "T1182"
+    ]
   },
   "attack-pattern--7d77a07d-02fe-4e88-8bd9-e9c008c01bf0": {
     "name": "Email Forwarding Rule",
@@ -20961,7 +21154,10 @@
     "similar_words": [
       "Launchctl"
     ],
-    "id": "T1569.001"
+    "id": "T1569.001",
+    "replaces": [
+      "T1152"
+    ]
   },
   "attack-pattern--810d8072-afb6-4a56-9ee7-86379ac4a6f3": {
     "name": "Botnet",
@@ -21010,7 +21206,10 @@
       "Bash History",
       "Shell History"
     ],
-    "id": "T1552.003"
+    "id": "T1552.003",
+    "replaces": [
+      "T1139"
+    ]
   },
   "attack-pattern--8252f135-ed26-4ce1-ae61-f26e94429a19": {
     "name": "XPC Services",
@@ -21084,7 +21283,10 @@
     "similar_words": [
       "Credentials In Files"
     ],
-    "id": "T1552.001"
+    "id": "T1552.001",
+    "replaces": [
+      "T1081"
+    ]
   },
   "attack-pattern--83a766f8-1501-4b3a-a2de-2e2849e8dfc1": {
     "name": "DNS Calculation",
@@ -21138,7 +21340,10 @@
     "similar_words": [
       "Mshta"
     ],
-    "id": "T1218.005"
+    "id": "T1218.005",
+    "replaces": [
+      "T1170"
+    ]
   },
   "attack-pattern--84601337-6a55-4ad7-9c35-79e0d1ea2ab3": {
     "name": "Login Items",
@@ -21495,7 +21700,10 @@
     "similar_words": [
       "Hidden Users"
     ],
-    "id": "T1564.002"
+    "id": "T1564.002",
+    "replaces": [
+      "T1147"
+    ]
   },
   "attack-pattern--8cdeb020-e31e-4f88-a582-f53dcfbda819": {
     "name": "Make and Impersonate Token",
@@ -21606,7 +21814,10 @@
     "similar_words": [
       "Windows Management Instrumentation Event Subscription"
     ],
-    "id": "T1546.003"
+    "id": "T1546.003",
+    "replaces": [
+      "T1084"
+    ]
   },
   "attack-pattern--91177e6d-b616-4a03-ba4b-f3b32f7dda75": {
     "name": "CDNs",
@@ -21659,7 +21870,10 @@
     "similar_words": [
       "Parent PID Spoofing"
     ],
-    "id": "T1134.004"
+    "id": "T1134.004",
+    "replaces": [
+      "T1502"
+    ]
   },
   "attack-pattern--937e4772-8441-4e4a-8bf0-8d447d667e23": {
     "name": "Gather Victim Org Information",
@@ -22025,7 +22239,10 @@
     "similar_words": [
       "PowerShell"
     ],
-    "id": "T1059.001"
+    "id": "T1059.001",
+    "replaces": [
+      "T1086"
+    ]
   },
   "attack-pattern--98034fef-d9fb-4667-8dc4-2eab6231724c": {
     "name": "Change Default File Association",
@@ -22037,7 +22254,10 @@
     "similar_words": [
       "Change Default File Association"
     ],
-    "id": "T1546.001"
+    "id": "T1546.001",
+    "replaces": [
+      "T1042"
+    ]
   },
   "attack-pattern--98be40f2-c86b-4ade-b6fc-4964932040e5": {
     "name": "VDSO Hijacking",
@@ -22093,7 +22313,10 @@
     "similar_words": [
       "Emond"
     ],
-    "id": "T1546.014"
+    "id": "T1546.014",
+    "replaces": [
+      "T1519"
+    ]
   },
   "attack-pattern--9c99724c-a483-4d60-ad9d-7f004e42e8e8": {
     "name": "One-Way Communication",
@@ -22156,7 +22379,10 @@
     "similar_words": [
       "Services File Permissions Weakness"
     ],
-    "id": "T1574.010"
+    "id": "T1574.010",
+    "replaces": [
+      "T1044"
+    ]
   },
   "attack-pattern--9efb1ea7-c37b-4595-9640-b7680cd84279": {
     "name": "Registry Run Keys / Startup Folder",
@@ -22456,7 +22682,10 @@
     "similar_words": [
       "Registry Run Keys / Startup Folder"
     ],
-    "id": "T1547.001"
+    "id": "T1547.001",
+    "replaces": [
+      "T1060"
+    ]
   },
   "attack-pattern--a009cb25-4801-4116-9105-80a91cf15c1b": {
     "name": "Cloud Account",
@@ -22543,7 +22772,10 @@
     "similar_words": [
       "Kernel Modules and Extensions"
     ],
-    "id": "T1547.006"
+    "id": "T1547.006",
+    "replaces": [
+      "T1215"
+    ]
   },
   "attack-pattern--a2029942-0a85-4947-b23c-ca434698171d": {
     "name": "GUI Input Capture",
@@ -22570,7 +22802,10 @@
     "similar_words": [
       "GUI Input Capture"
     ],
-    "id": "T1056.002"
+    "id": "T1056.002",
+    "replaces": [
+      "T1141"
+    ]
   },
   "attack-pattern--a2fdce72-04b2-409a-ac10-cc1695f4fce0": {
     "name": "Tool",
@@ -22799,7 +23034,10 @@
     "similar_words": [
       "Compiled HTML File"
     ],
-    "id": "T1218.001"
+    "id": "T1218.001",
+    "replaces": [
+      "T1223"
+    ]
   },
   "attack-pattern--a750a9f6-0bde-4bb3-9aae-1e2786e9780c": {
     "name": "Network Share Connection Removal",
@@ -22815,7 +23053,10 @@
     "similar_words": [
       "Network Share Connection Removal"
     ],
-    "id": "T1070.005"
+    "id": "T1070.005",
+    "replaces": [
+      "T1126"
+    ]
   },
   "attack-pattern--a782ebe2-daba-42c7-bc82-e8e9d923162d": {
     "name": "Multi-hop Proxy",
@@ -22873,7 +23114,10 @@
     "similar_words": [
       "Multi-hop Proxy"
     ],
-    "id": "T1090.003"
+    "id": "T1090.003",
+    "replaces": [
+      "T1188"
+    ]
   },
   "attack-pattern--a9d4b653-6915-42af-98b2-5758c4ceee56": {
     "name": "Unix Shell",
@@ -23089,7 +23333,10 @@
     "similar_words": [
       "Indicator Removal from Tools"
     ],
-    "id": "T1027.005"
+    "id": "T1027.005",
+    "replaces": [
+      "T1066"
+    ]
   },
   "attack-pattern--b0c74ef9-c61e-4986-88cb-78da98a355ec": {
     "name": "Malicious Image",
@@ -23208,7 +23455,10 @@
     "similar_words": [
       "Non-Standard Port"
     ],
-    "id": "T1571"
+    "id": "T1571",
+    "replaces": [
+      "T1065"
+    ]
   },
   "attack-pattern--b1ccd744-3f78-4a0e-9bb2-2002057f7928": {
     "name": "Social Media Accounts",
@@ -23297,7 +23547,10 @@
     "similar_words": [
       "Process Hollowing"
     ],
-    "id": "T1055.012"
+    "id": "T1055.012",
+    "replaces": [
+      "T1093"
+    ]
   },
   "attack-pattern--b22e5153-ac28-4cc6-865c-2054e36285cb": {
     "name": "Resource Forking",
@@ -23466,7 +23719,10 @@
     "similar_words": [
       "Unix Shell Configuration Modification"
     ],
-    "id": "T1546.004"
+    "id": "T1546.004",
+    "replaces": [
+      "T1156"
+    ]
   },
   "attack-pattern--b7dc639b-24cd-482d-a7f1-8897eda21023": {
     "name": "SID-History Injection",
@@ -23479,7 +23735,10 @@
     "similar_words": [
       "SID-History Injection"
     ],
-    "id": "T1134.005"
+    "id": "T1134.005",
+    "replaces": [
+      "T1178"
+    ]
   },
   "attack-pattern--b8017880-4b1e-42de-ad10-ae7ac6705166": {
     "name": "Network Boundary Bridging",
@@ -23515,7 +23774,10 @@
     "similar_words": [
       "Elevated Execution with Prompt"
     ],
-    "id": "T1548.004"
+    "id": "T1548.004",
+    "replaces": [
+      "T1514"
+    ]
   },
   "attack-pattern--b85f6ce5-81e8-4f36-aff2-3df9d02a9c9d": {
     "name": "Firmware",
@@ -23636,7 +23898,12 @@
     "similar_words": [
       "Encrypted Channel"
     ],
-    "id": "T1573"
+    "id": "T1573",
+    "replaces": [
+      "T1024",
+      "T1032",
+      "T1079"
+    ]
   },
   "attack-pattern--b8cfed42-6a8a-4989-ad72-541af74475ec": {
     "name": "Authentication Package",
@@ -23647,7 +23914,10 @@
     "similar_words": [
       "Authentication Package"
     ],
-    "id": "T1547.002"
+    "id": "T1547.002",
+    "replaces": [
+      "T1131"
+    ]
   },
   "attack-pattern--b97f1d35-4249-4486-a6b5-ee60ccf24fab": {
     "name": "Regsvr32",
@@ -23696,7 +23966,10 @@
     "similar_words": [
       "Regsvr32"
     ],
-    "id": "T1218.010"
+    "id": "T1218.010",
+    "replaces": [
+      "T1117"
+    ]
   },
   "attack-pattern--ba04e672-da86-4e69-aa15-0eca5db25f43": {
     "name": "Exfiltration to Text Storage Sites",
@@ -23785,7 +24058,10 @@
     "similar_words": [
       "Component Object Model Hijacking"
     ],
-    "id": "T1546.015"
+    "id": "T1546.015",
+    "replaces": [
+      "T1122"
+    ]
   },
   "attack-pattern--bc76d0a4-db11-4551-9ac4-01a469cfb161": {
     "name": "Credentials",
@@ -24215,7 +24491,10 @@
     "similar_words": [
       "Startup Items"
     ],
-    "id": "T1037.005"
+    "id": "T1037.005",
+    "replaces": [
+      "T1165"
+    ]
   },
   "attack-pattern--c1b68a96-3c48-49ea-a6c0-9b27359f9c19": {
     "name": "System Language Discovery",
@@ -24369,7 +24648,10 @@
     "similar_words": [
       "Web Session Cookie"
     ],
-    "id": "T1550.004"
+    "id": "T1550.004",
+    "replaces": [
+      "T1506"
+    ]
   },
   "attack-pattern--c3d4bdd9-2cfe-4a80-9d0c-07a29ecdce8f": {
     "name": "Domain Accounts",
@@ -24426,7 +24708,10 @@
     "similar_words": [
       "Regsvcs/Regasm"
     ],
-    "id": "T1218.009"
+    "id": "T1218.009",
+    "replaces": [
+      "T1121"
+    ]
   },
   "attack-pattern--c615231b-f253-4f58-9d47-d5b4cbdb6839": {
     "name": "Install Root Certificate",
@@ -24443,7 +24728,10 @@
     "similar_words": [
       "Install Root Certificate"
     ],
-    "id": "T1553.004"
+    "id": "T1553.004",
+    "replaces": [
+      "T1130"
+    ]
   },
   "attack-pattern--c63a348e-ffc2-486a-b9d9-d7f11ec54d99": {
     "name": "Network Logon Script",
@@ -24474,7 +24762,10 @@
     "similar_words": [
       "Compile After Delivery"
     ],
-    "id": "T1027.004"
+    "id": "T1027.004",
+    "replaces": [
+      "T1500"
+    ]
   },
   "attack-pattern--c877e33f-1df6-40d6-b1e7-ce70f16f4979": {
     "name": "System Location Discovery",
@@ -24561,7 +24852,10 @@
     "similar_words": [
       "Domain Fronting"
     ],
-    "id": "T1090.004"
+    "id": "T1090.004",
+    "replaces": [
+      "T1172"
+    ]
   },
   "attack-pattern--cabe189c-a0e3-4965-a473-dcff00f17213": {
     "name": "ARP Cache Poisoning",
@@ -24740,7 +25034,10 @@
     "similar_words": [
       "Security Software Discovery"
     ],
-    "id": "T1518.001"
+    "id": "T1518.001",
+    "replaces": [
+      "T1063"
+    ]
   },
   "attack-pattern--cbb66055-0325-4111-aca0-40547b6ad5b0": {
     "name": "Hidden Window",
@@ -24814,7 +25111,10 @@
     "similar_words": [
       "Hidden Window"
     ],
-    "id": "T1564.003"
+    "id": "T1564.003",
+    "replaces": [
+      "T1143"
+    ]
   },
   "attack-pattern--cc3502b5-30cc-4473-ad48-42d51a6ef6d1": {
     "name": "Python",
@@ -24922,7 +25222,10 @@
     "similar_words": [
       "AppInit DLLs"
     ],
-    "id": "T1546.010"
+    "id": "T1546.010",
+    "replaces": [
+      "T1103"
+    ]
   },
   "attack-pattern--cca0ccb6-a068-4574-a722-b1556f86833a": {
     "name": "Phishing for Information",
@@ -24977,7 +25280,10 @@
     "similar_words": [
       "Screensaver"
     ],
-    "id": "T1546.002"
+    "id": "T1546.002",
+    "replaces": [
+      "T1180"
+    ]
   },
   "attack-pattern--ceaeb6d8-95ee-4da2-9d42-dc6aa6ca43ae": {
     "name": "Conditional Access Policies",
@@ -25061,7 +25367,10 @@
     "similar_words": [
       "Transmitted Data Manipulation"
     ],
-    "id": "T1565.002"
+    "id": "T1565.002",
+    "replaces": [
+      "T1493"
+    ]
   },
   "attack-pattern--d0b4fcdb-d67d-4ed2-99ce-788b12f8c0f4": {
     "name": "/etc/passwd and /etc/shadow",
@@ -25109,7 +25418,10 @@
     "similar_words": [
       "Launch Agent"
     ],
-    "id": "T1543.001"
+    "id": "T1543.001",
+    "replaces": [
+      "T1159"
+    ]
   },
   "attack-pattern--d157f9d2-d09a-4efa-bb2a-64963f94e253": {
     "name": "System Services",
@@ -26149,7 +26461,10 @@
     "similar_words": [
       "File Deletion"
     ],
-    "id": "T1070.004"
+    "id": "T1070.004",
+    "replaces": [
+      "T1107"
+    ]
   },
   "attack-pattern--d94b3ae9-8059-4989-8e9f-ea0f601f80a7": {
     "name": "Cloud Administration Command",
@@ -26213,7 +26528,10 @@
     "similar_words": [
       "RC Scripts"
     ],
-    "id": "T1037.004"
+    "id": "T1037.004",
+    "replaces": [
+      "T1163"
+    ]
   },
   "attack-pattern--deb98323-e13f-4b0c-8d94-175379069062": {
     "name": "Software Packing",
@@ -26332,7 +26650,10 @@
     "similar_words": [
       "Software Packing"
     ],
-    "id": "T1027.002"
+    "id": "T1027.002",
+    "replaces": [
+      "T1045"
+    ]
   },
   "attack-pattern--df1bc34d-1634-4c93-b89e-8120994fce77": {
     "name": "Serverless",
@@ -26970,7 +27291,10 @@
     "similar_words": [
       "Systemd Service"
     ],
-    "id": "T1543.002"
+    "id": "T1543.002",
+    "replaces": [
+      "T1501"
+    ]
   },
   "attack-pattern--e0033c16-a07e-48aa-8204-7c3ca669998c": {
     "name": "RDP Hijacking",
@@ -27194,7 +27518,10 @@
     "similar_words": [
       "Space after Filename"
     ],
-    "id": "T1036.006"
+    "id": "T1036.006",
+    "replaces": [
+      "T1151"
+    ]
   },
   "attack-pattern--e5cc9e7a-e61a-46a1-b869-55fb6eab058e": {
     "name": "Re-opened Applications",
@@ -27203,7 +27530,10 @@
     "similar_words": [
       "Re-opened Applications"
     ],
-    "id": "T1547.007"
+    "id": "T1547.007",
+    "replaces": [
+      "T1164"
+    ]
   },
   "attack-pattern--e5d550f3-2202-4634-85f2-4a200a1d49b3": {
     "name": "SEO Poisoning",
@@ -27250,7 +27580,10 @@
     "similar_words": [
       "Pass the Hash"
     ],
-    "id": "T1550.002"
+    "id": "T1550.002",
+    "replaces": [
+      "T1075"
+    ]
   },
   "attack-pattern--e6f19759-dde3-47fc-99cc-d9f5fa4ade60": {
     "name": "SyncAppvPublishingServer",
@@ -27454,7 +27787,10 @@
     "similar_words": [
       "Remote Desktop Protocol"
     ],
-    "id": "T1021.001"
+    "id": "T1021.001",
+    "replaces": [
+      "T1076"
+    ]
   },
   "attack-pattern--eb125d40-0b2d-41ac-a71a-3229241c2cd3": {
     "name": "Logon Script (Windows)",
@@ -27596,7 +27932,10 @@
     "similar_words": [
       "Hidden Files and Directories"
     ],
-    "id": "T1564.001"
+    "id": "T1564.001",
+    "replaces": [
+      "T1158"
+    ]
   },
   "attack-pattern--ed2e45f9-d338-4eb2-8ce5-3a2e03323bc1": {
     "name": "Create Snapshot",
@@ -27844,7 +28183,10 @@
     "similar_words": [
       "Application Access Token"
     ],
-    "id": "T1550.001"
+    "id": "T1550.001",
+    "replaces": [
+      "T1527"
+    ]
   },
   "attack-pattern--f0589bc3-a6ae-425a-a3d5-5659bfee07f4": {
     "name": "LSASS Driver",
@@ -27857,7 +28199,10 @@
     "similar_words": [
       "LSASS Driver"
     ],
-    "id": "T1547.008"
+    "id": "T1547.008",
+    "replaces": [
+      "T1177"
+    ]
   },
   "attack-pattern--f1951e8a-500e-4a26-8803-76d95c4554b4": {
     "name": "Service Execution",
@@ -27948,7 +28293,10 @@
     "similar_words": [
       "Service Execution"
     ],
-    "id": "T1569.002"
+    "id": "T1569.002",
+    "replaces": [
+      "T1035"
+    ]
   },
   "attack-pattern--f232fa7a-025c-4d43-abc7-318e81a73d65": {
     "name": "Cloud Accounts",
@@ -28030,7 +28378,10 @@
     "similar_words": [
       "NTFS File Attributes"
     ],
-    "id": "T1564.004"
+    "id": "T1564.004",
+    "replaces": [
+      "T1096"
+    ]
   },
   "attack-pattern--f2877f7f-9a4c-4251-879f-1224e3006bee": {
     "name": "Kerberoasting",
@@ -28054,7 +28405,10 @@
     "similar_words": [
       "Kerberoasting"
     ],
-    "id": "T1558.003"
+    "id": "T1558.003",
+    "replaces": [
+      "T1208"
+    ]
   },
   "attack-pattern--f303a39a-6255-4b89-aecc-18c4d8ca7163": {
     "name": "DCSync",
@@ -28092,7 +28446,10 @@
     "similar_words": [
       "At"
     ],
-    "id": "T1053.002"
+    "id": "T1053.002",
+    "replaces": [
+      "T1053.001"
+    ]
   },
   "attack-pattern--f4599aa0-4f85-4a32-80ea-fc39dc965945": {
     "name": "Dynamic-link Library Injection",
@@ -28221,7 +28578,10 @@
     "similar_words": [
       "Credential API Hooking"
     ],
-    "id": "T1056.004"
+    "id": "T1056.004",
+    "replaces": [
+      "T1179"
+    ]
   },
   "attack-pattern--f63fe421-b1d1-45c0-b8a7-02cd16ff2bed": {
     "name": "Netsh Helper DLL",
@@ -28232,7 +28592,10 @@
     "similar_words": [
       "Netsh Helper DLL"
     ],
-    "id": "T1546.007"
+    "id": "T1546.007",
+    "replaces": [
+      "T1128"
+    ]
   },
   "attack-pattern--f6ad61ee-65f3-4bd0-a3f5-2f0accb36317": {
     "name": "Spearphishing via Service",
@@ -28260,7 +28623,10 @@
     "similar_words": [
       "Spearphishing via Service"
     ],
-    "id": "T1566.003"
+    "id": "T1566.003",
+    "replaces": [
+      "T1194"
+    ]
   },
   "attack-pattern--f6dacc85-b37d-458e-b58d-74fc4bbf5755": {
     "name": "Internal Proxy",
@@ -28475,7 +28841,10 @@
     "similar_words": [
       "Disk Content Wipe"
     ],
-    "id": "T1561.001"
+    "id": "T1561.001",
+    "replaces": [
+      "T1488"
+    ]
   },
   "attack-pattern--fb8d023d-45be-47e9-bc51-f56bcae6435b": {
     "name": "Exfiltration Over Unencrypted Non-C2 Protocol",
@@ -28531,7 +28900,10 @@
     "similar_words": [
       "Dylib Hijacking"
     ],
-    "id": "T1574.004"
+    "id": "T1574.004",
+    "replaces": [
+      "T1157"
+    ]
   },
   "attack-pattern--fc74ba38-dc98-461f-8611-b3dbf9978e3d": {
     "name": "Downgrade System Image",
@@ -31903,7 +32275,10 @@
     "similar_words": [
       "ngrok"
     ],
-    "id": "S0508"
+    "id": "S0508",
+    "replaces": [
+      "S9000"
+    ]
   },
   "tool--3a53b207-aba2-4a2b-9cdb-273d633669e7": {
     "name": "PcShare",
@@ -34102,7 +34477,10 @@
     "similar_words": [
       "Modify or Spoof Tool UI"
     ],
-    "id": "T1685.003"
+    "id": "T1685.003",
+    "replaces": [
+      "T1562.011"
+    ]
   },
   "attack-pattern--1411e6b8-80a6-4465-9909-54eaa9c67ce0": {
     "name": "Disable or Modify Windows Event Log",
@@ -34118,7 +34496,10 @@
     "similar_words": [
       "Disable or Modify Windows Event Log"
     ],
-    "id": "T1685.001"
+    "id": "T1685.001",
+    "replaces": [
+      "T1562.002"
+    ]
   },
   "attack-pattern--143122a8-fcda-4dd7-aded-5b9387d9c2d6": {
     "name": "Query Public AI Services",
@@ -34142,7 +34523,10 @@
     "similar_words": [
       "Disable or Modify Linux Audit System Log"
     ],
-    "id": "T1685.004"
+    "id": "T1685.004",
+    "replaces": [
+      "T1562.012"
+    ]
   },
   "attack-pattern--291ede6c-1473-454c-b614-5ac5ea63c987": {
     "name": "Windows Host Firewall",
@@ -34184,7 +34568,10 @@
     "similar_words": [
       "Downgrade Attack"
     ],
-    "id": "T1689"
+    "id": "T1689",
+    "replaces": [
+      "T1562.010"
+    ]
   },
   "attack-pattern--34ff60a3-a3f8-42e4-bed0-af9a2cb563d7": {
     "name": "Disable or Modify Cloud Log",
@@ -34196,7 +34583,10 @@
     "similar_words": [
       "Disable or Modify Cloud Log"
     ],
-    "id": "T1685.002"
+    "id": "T1685.002",
+    "replaces": [
+      "T1562.008"
+    ]
   },
   "attack-pattern--41e4d77a-6275-4976-9e35-785985598519": {
     "name": "Social Engineering",
@@ -34225,7 +34615,10 @@
     "similar_words": [
       "Clear Linux or Mac System Logs"
     ],
-    "id": "T1685.006"
+    "id": "T1685.006",
+    "replaces": [
+      "T1070.002"
+    ]
   },
   "attack-pattern--6a6f9892-c46a-46db-b331-c09a99200fcf": {
     "name": "Written Content",
@@ -34298,7 +34691,10 @@
     "similar_words": [
       "Clear Windows Event Logs"
     ],
-    "id": "T1685.005"
+    "id": "T1685.005",
+    "replaces": [
+      "T1070.001"
+    ]
   },
   "attack-pattern--8f452cb4-cbf4-4522-8b11-448787be95c4": {
     "name": "Audio-Visual Content",
@@ -34329,7 +34725,10 @@
     "similar_words": [
       "Network Device Firewall"
     ],
-    "id": "T1686.002"
+    "id": "T1686.002",
+    "replaces": [
+      "T1562.013"
+    ]
   },
   "attack-pattern--b512fb8a-18dd-4bfc-bbad-acbaaeb7dde3": {
     "name": "Generate Content",
@@ -34366,7 +34765,11 @@
     "similar_words": [
       "Prevent Command History Logging"
     ],
-    "id": "T1690"
+    "id": "T1690",
+    "replaces": [
+      "T1148",
+      "T1562.003"
+    ]
   },
   "attack-pattern--bbde9781-60aa-4b8a-a911-895b0c1b3872": {
     "name": "Disable or Modify Tools",
@@ -34531,7 +34934,14 @@
     "similar_words": [
       "Disable or Modify Tools"
     ],
-    "id": "T1685"
+    "id": "T1685",
+    "replaces": [
+      "T1054",
+      "T1089",
+      "T1562",
+      "T1562.001",
+      "T1562.006"
+    ]
   },
   "attack-pattern--c7660f19-f8c5-4ae3-a5e5-24381c270376": {
     "name": "Safe Mode Boot",
@@ -34549,7 +34959,10 @@
     "similar_words": [
       "Safe Mode Boot"
     ],
-    "id": "T1688"
+    "id": "T1688",
+    "replaces": [
+      "T1562.009"
+    ]
   },
   "attack-pattern--cd92d2b8-ce43-4666-9472-f1b4b9f4f8be": {
     "name": "Impersonation",
@@ -34585,7 +34998,10 @@
     "similar_words": [
       "Impersonation"
     ],
-    "id": "T1684.001"
+    "id": "T1684.001",
+    "replaces": [
+      "T1656"
+    ]
   },
   "attack-pattern--e9b75bb0-b5ec-42c8-b728-f4f424d9c39e": {
     "name": "Invisible Unicode",
@@ -34607,7 +35023,10 @@
     "similar_words": [
       "Cloud Firewall"
     ],
-    "id": "T1686.001"
+    "id": "T1686.001",
+    "replaces": [
+      "T1562.007"
+    ]
   },
   "attack-pattern--eec096b8-c207-43df-b6c1-11523861e452": {
     "name": "Disable or Modify System Firewall",
@@ -34662,7 +35081,10 @@
     "similar_words": [
       "Disable or Modify System Firewall"
     ],
-    "id": "T1686"
+    "id": "T1686",
+    "replaces": [
+      "T1562.004"
+    ]
   },
   "attack-pattern--fcf5bccf-be7a-48ff-b7a7-8d6019279301": {
     "name": "Email Spoofing",
@@ -34671,7 +35093,10 @@
     "similar_words": [
       "Email Spoofing"
     ],
-    "id": "T1684.002"
+    "id": "T1684.002",
+    "replaces": [
+      "T1672"
+    ]
   },
   "malware--0450ed20-e9a7-4799-b601-2f2710300796": {
     "name": "BRICKSTORM",
