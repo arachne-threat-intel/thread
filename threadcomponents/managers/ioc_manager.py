@@ -4,6 +4,41 @@ from threadcomponents.constants import REST_IGNORED, REST_SUCCESS, UID
 from threadcomponents.helpers.ip_address import check_if_public_ip
 from threadcomponents.managers.base_manager import ReportEntityManager
 
+_DOMAIN_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_DOMAIN_DOT = r"(?:\.|\[\.\]|\(\.\)|\[dot\]|\(dot\))"
+_DOMAIN_IN_TEXT = re.compile(
+    r"""(?:^|[\s("'`“‘<])"""
+    rf"((?:{_DOMAIN_LABEL}{_DOMAIN_DOT})+[a-z]{{2,63}})"
+    r"""(?=[.,;:!?)}\]>"'`”’]*(?:\s|$))""",
+    re.IGNORECASE | re.ASCII,
+)
+
+_URL_IN_TEXT = re.compile(
+    r"\b(?P<scheme>https?|hxxps?)\s*(?::|\[\s*:\s*\]|\(\s*:\s*\))"
+    r'\s*/\s*/\s*(?P<body>[^\s<>"“”]+)',
+    re.IGNORECASE,
+)
+_URL_SEPARATOR_SPACES = re.compile(r"\s+([./?#=&()[\]:])\s*|([:/?#=&([])\s+")
+_URL_PROSE_DELIMITERS = {
+    "(": ")",
+    "[": "]",
+    "{": "}",
+    "<": ">",
+    '"': '"',
+    "'": "'",
+    "`": "`",
+    "“": "”",
+    "‘": "’",
+    "❝": "❞",
+}
+_DEFANGED_DOT = re.compile(r"\[\.\]|\(\.\)|\[dot\]|\(dot\)", re.IGNORECASE)
+_IP_IN_TEXT = re.compile(
+    r"""(?:^|[\s(\["'“‘<])"""
+    rf"((?:[0-9]{{1,3}}{_DOMAIN_DOT}){{3}}[0-9]{{1,3}}|[0-9a-f:]*:[0-9a-f:.]*:[0-9a-f:.]*)"
+    r"""(/\d+)?(?=[.,;!?)}\]>"'”’]*(?:\s|$))""",
+    re.IGNORECASE | re.ASCII,
+)
+
 
 class IoCManager(ReportEntityManager):
     """Manages business logic and validation for Sentence-IoCs."""
@@ -37,9 +72,75 @@ class IoCManager(ReportEntityManager):
         if not text:
             return REST_IGNORED
 
+        # Retain support for IoCs pasted on their own with spaces around URL separators.
+        wrappers = " \t\r\n*" + "".join(
+            self.web_svc.BULLET_POINTS + self.web_svc.HYPHENS + self.web_svc.QUOTES + self.web_svc.PERIODS
+        )
+        stripped_text = text.strip(wrappers)
+        compact_text = _URL_SEPARATOR_SPACES.sub(lambda match: match[1] or match[2], stripped_text)
+        first_url = _URL_IN_TEXT.search(text)
+        delimited = first_url and text[first_url.start() - 1 : first_url.start()] in _URL_PROSE_DELIMITERS
+        if _URL_IN_TEXT.fullmatch(compact_text) and (not delimited or compact_text != stripped_text):
+            text = compact_text
+
+        urls = [self._refang_url(match) for match in _URL_IN_TEXT.finditer(text)]
+        text_without_urls = _URL_IN_TEXT.sub(" ", text)
+        domains = {self.__refang(match[1].lower()) for match in _DOMAIN_IN_TEXT.finditer(text_without_urls)}
+        public_ips = set()
+        for match in _IP_IN_TEXT.finditer(text_without_urls):
+            address = self.__refang(match[1]) + (match[2] or "")
+            is_public, _ = check_if_public_ip(address)
+            if is_public:
+                public_ips.add(address)
+
+        if len(urls) + len(domains) + len(public_ips) > 1:
+            return {
+                **REST_IGNORED,
+                "alert_user": 1,
+                "info": "This sentence contains multiple possible IoCs. Enter the one you want to save.",
+            }
+
+        if urls:
+            return urls[0]
+        if domains:
+            return next(iter(domains))
+
         cleaned_ioc_text = self.__refang(text)
-        _is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
+        is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
+        if is_public_ip is None and public_ips:
+            return next(iter(public_ips))
         return cleaned_ioc_text
+
+    def _refang_url(self, match):
+        scheme = match["scheme"].lower().replace("xx", "tt")
+        body = _DEFANGED_DOT.sub(".", match["body"])
+        trailing_punctuation = ".,;!?'" + "".join(self.web_svc.QUOTES)
+        opening = match.string[match.start() - 1 : match.start()]
+        closing = _URL_PROSE_DELIMITERS.get(opening)
+        if closing:
+            if match.string[match.end() : match.end() + 1] == closing:
+                # Angle brackets and double quotes already stop the URL match.
+                return f"{scheme}://{body}"
+            if opening in "([{":
+                depth = 0
+                for index, character in enumerate(body):
+                    if character == opening:
+                        depth += 1
+                    elif character == closing:
+                        if depth == 0:
+                            return f"{scheme}://{body[:index]}"
+                        depth -= 1
+            else:
+                outside_punctuation = trailing_punctuation + "".join(self.web_svc.PERIODS + self.web_svc.HYPHENS)
+                enclosed = body.rstrip(outside_punctuation.replace(closing, ""))
+                if enclosed.endswith(closing):
+                    return f"{scheme}://{enclosed[:-1]}"
+
+        body = body.rstrip(trailing_punctuation)
+        for opening, closing in (("(", ")"), ("[", "]"), ("{", "}")):
+            while body.endswith(closing) and body.count(closing) > body.count(opening):
+                body = body[:-1].rstrip(trailing_punctuation)
+        return f"{scheme}://{body}"
 
     async def update_ioc(self, request, criteria=None, adding=False, deleting=False):
         """Function to update a sentence as an indicator of compromise."""
