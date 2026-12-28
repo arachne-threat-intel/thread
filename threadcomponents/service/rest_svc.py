@@ -82,7 +82,8 @@ class RestService:
     async def fetch_and_update_attack_data(self):
         """Function to fetch and update the attack data."""
         # The output of the attack-data-updates from data_svc
-        attack_data = self.attack_data_svc.fetch_flattened_attack_data()
+        # Downloading and parsing the ATT&CK data is synchronous: run it in a thread so the web server stays responsive
+        attack_data = await asyncio.to_thread(self.attack_data_svc.fetch_flattened_attack_data)
         await self.data_svc.update_db_with_flattened_attack_data(attack_data=attack_data)
         self.attack_data_svc.update_json_tech_with_flattened_attack_data(attack_data=attack_data)
 
