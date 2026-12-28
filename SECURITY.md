@@ -51,8 +51,9 @@ Thank you for helping us keep Thread secure!
 
 Every pull request is checked by [Gitleaks](https://github.com/gitleaks/gitleaks) for passwords, keys, and the addresses
 of real servers and databases. It looks at every commit on the branch, including anything added and then removed. The
-log shows only a count. The check doesn't look for plain IP addresses in documents or Python code, so read those
-yourself. To see what it found, run version 8.30.0 on your own computer:
+log shows only a count. The check looks for a plain IP address only in scripts and settings files such as `.sh` and
+`.yml`, so check other files, including Python, JavaScript, HTML and JSON, yourself. To see what it found, run version
+8.30.0 on your own computer:
 
 ```bash
 GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
@@ -64,7 +65,8 @@ GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
 - **The address of a real server or database** (a rule starting `address-`): take it out, and read it from a setting
   instead. If it's ours, report it by email as described above.
 - **A made-up value, or an address that isn't sensitive:** use `db.example.com` or `203.0.113.10` if any address would do.
-  Otherwise add its fingerprint from the output to `.gitleaksignore`, with a comment saying what it is.
+  Otherwise add its fingerprint from the output to `.gitleaksignore`, on its own line. On the line above, add a comment
+  starting with `#` that says what it is. A comment on the same line stops the fingerprint working.
 
 The check keeps failing while the value is in the branch's commits. For a made-up value, listing the fingerprint clears
 it. For a real one, a maintainer decides how to clear it.
