@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+from contextlib import suppress
 
 import requests
 from stix2 import Filter, MemoryStore
@@ -54,10 +55,18 @@ class AttackDataService:
         self.json_tech = {}
         self.list_of_legacy = []
         self.list_of_techs = []
+        # Attacks that MITRE has retired: {attack UID: {"tid": its TID, "replacement": UID of current attack or None}}
+        self.retired_attacks = {}
+        # The replacements noted in the attack dictionary: {retired TID: TID of current attack}
+        self.replacements = {}
+        # The ATT&CK release our data is from, e.g. '20.2'; None if not known
+        self.attack_version = None
 
         attack_file_settings = attack_file_settings or {}
         default_attack_filepath = os.path.join(dir_prefix, "threadcomponents", "models", "attack_dict.json")
         self.attack_dict_loc = attack_file_settings.get("filepath", default_attack_filepath)
+        # The ATT&CK release that the attack dictionary was last updated from
+        self.attack_version_loc = os.path.splitext(self.attack_dict_loc)[0] + "_version.txt"
         self.update_attack_file = attack_file_settings.get("update", False)  # Are we updating this file periodically?
         self.attack_file_indent = attack_file_settings.get("indent", 2)
         self.set_internal_attack_data()
@@ -67,8 +76,14 @@ class AttackDataService:
         if load_attack_dict:
             with open(self.attack_dict_loc, "r", encoding="utf_8") as attack_dict_f:
                 self.json_tech = json.load(attack_dict_f)
+            # A custom attack dictionary may not have a version file
+            with suppress(FileNotFoundError), open(self.attack_version_loc, "r", encoding="utf_8") as version_f:
+                self.attack_version = version_f.read().strip() or None
 
         self.list_of_legacy, self.list_of_techs = self.ml_and_reg_split(self.json_tech)
+        # If building the DB offline, this can be MITRE's own file, where the values are not attacks
+        attacks = [attack for attack in self.json_tech.values() if isinstance(attack, dict)]
+        self.replacements = {retired: attack["id"] for attack in attacks for retired in attack.get("replaces", [])}
 
     def fetch_flattened_attack_data(self):
         """
@@ -76,6 +91,13 @@ class AttackDataService:
         Further reading on approach: https://github.com/arachne-threat-intel/thread/pull/27#issuecomment-1047456689
         """
         stix_memory_store = self.fetch_attack_stix_data()
+        techniques = stix_memory_store.query(Filter("type", "=", "attack-pattern"))
+        if all(attack_data_reject(technique) for technique in techniques):
+            # Returning no attacks, and keeping what we know about retired ones, means the update changes nothing
+            logger.error("The ATT&CK data has no current techniques, so it will not be used: keeping existing data.")
+            return {}
+        self.retired_attacks = self.find_retired_attacks(stix_memory_store)
+        self.attack_version = self.find_attack_version(stix_memory_store) or self.attack_version
         return self.flatten_attack_stix_data(stix_memory_store)
 
     @staticmethod
@@ -86,6 +108,47 @@ class AttackDataService:
         logger.info("Downloading ATT&CK data from GitHub repo `mitre-attack/attack-stix-data`")
         stix_json = fetch_attack_stix_data_json()
         return MemoryStore(stix_data=stix_json["objects"])
+
+    @staticmethod
+    def find_attack_version(stix_memory_store):
+        """Function to retrieve the ATT&CK release number from a Stix memory store."""
+        collections = stix_memory_store.query(Filter("type", "=", "x-mitre-collection"))
+        return next((c["x_mitre_version"] for c in collections if c.get("x_mitre_version")), None)
+
+    @staticmethod
+    def find_retired_attacks(stix_memory_store):
+        """
+        Function to retrieve the attacks MITRE has retired, and any current attack that replaces each.
+        MITRE only revokes an attack when another replaces it, so a revoked attack without a replacement means the data is
+        incomplete: it is left out, so that nothing changes for it until the data is complete.
+        """
+        attacks = {}
+        for attack_type in ["attack-pattern", "malware", "tool"]:
+            attacks.update({a["id"]: a for a in stix_memory_store.query(Filter("type", "=", attack_type))})
+        revocations = stix_memory_store.query(Filter("relationship_type", "=", "revoked-by"))
+        replaced_by = {r["source_ref"]: r["target_ref"] for r in revocations}
+
+        retired_attacks, incomplete = {}, []
+        for attack_uid, attack in attacks.items():
+            if not attack_data_reject(attack):
+                continue
+            # A replacement can be retired later on, so keep going until we reach a current attack
+            replacement, seen = attack_uid, set()
+            while replacement in attacks and attack_data_reject(attacks[replacement]) and replacement not in seen:
+                seen.add(replacement)
+                replacement = replaced_by.get(replacement)
+            if replacement in seen or replacement not in attacks:
+                replacement = None
+            if attack.get("revoked") and not replacement:
+                incomplete.append(attack_data_get_tid(attack))
+                continue
+            retired_attacks[attack_uid] = {"tid": attack_data_get_tid(attack), "replacement": replacement}
+        if incomplete:
+            logger.error(
+                f"The ATT&CK data is incomplete: {len(incomplete)} revoked attacks have no current replacement, so they "
+                f"will not be retired until a complete update: {', '.join(sorted(incomplete))}"
+            )
+        return retired_attacks
 
     @staticmethod
     def flatten_attack_stix_data(stix_memory_store):
@@ -239,8 +302,11 @@ class AttackDataService:
                 if updated:
                     updated_count += 1
 
+        removed_count = self.remove_retired_attacks()
+
         logger.info(
-            f"Added {added_count} new attacks and updated {updated_count} existing attacks to in memory attack dictionary"
+            f"Added {added_count} new attacks, updated {updated_count} existing attacks and removed {removed_count} "
+            "retired attacks in memory attack dictionary"
         )
 
         self.set_internal_attack_data(load_attack_dict=False)
@@ -249,6 +315,38 @@ class AttackDataService:
             logger.info(f"Writing updated attack dictionary to {self.attack_dict_loc}")
             with open(self.attack_dict_loc, "w", encoding="utf-8") as json_file_opened:
                 json.dump(self.json_tech, json_file_opened, ensure_ascii=False, indent=self.attack_file_indent)
+            if self.attack_version:
+                with open(self.attack_version_loc, "w", encoding="utf-8") as version_file_opened:
+                    version_file_opened.write(f"{self.attack_version}\n")
+
+    def remove_retired_attacks(self):
+        """
+        Function to remove retired attacks from the attack dictionary, so that no models are built for them.
+        Their example uses are moved to the attack that replaces them, if there is one.
+        """
+        retired_uids = self.json_tech.keys() & self.retired_attacks.keys()
+        # Go through the dictionary (not the unordered set) so that the examples are always moved in the same order
+        for attack_uid, attack_item in self.json_tech.items():
+            if attack_uid not in retired_uids:
+                continue
+            replacement = self.json_tech.get(self.retired_attacks[attack_uid]["replacement"])
+            if replacement:
+                for example_use in attack_item["example_uses"]:
+                    if example_use not in replacement["example_uses"]:
+                        replacement["example_uses"].append(example_use)
+
+        # Use a new dictionary as a report being analysed could be looping through the current one
+        self.json_tech = {uid: item for uid, item in self.json_tech.items() if uid not in retired_uids}
+
+        # Note which retired attacks an attack replaces: MLService removes their models when it rebuilds the replacement's
+        # Add to what was noted before, as the data may be incomplete; leave out any attack that is current again
+        current_tids = {attack_item["id"] for attack_item in self.json_tech.values()}
+        for retired in self.retired_attacks.values():
+            replacement = self.json_tech.get(retired["replacement"])
+            if replacement:
+                replaces = {*replacement.get("replaces", []), retired["tid"]} - current_tids
+                replacement["replaces"] = sorted(replaces)
+        return len(retired_uids)
 
     @staticmethod
     def ml_and_reg_split(techniques):

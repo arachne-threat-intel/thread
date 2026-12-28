@@ -33,6 +33,7 @@ max-analysis-tasks: 1
 # Regardless, the models will use any examples (field, 'example_uses') for attacks from this file (or our default).
 json_file: attack_dict.json
 # If taxii-local = 'taxii-server', this determines if you want the file `json_file` to be updated with the server-data.
+# Techniques that MITRE has retired are removed from it, and the ATT&CK version is saved beside it in *_version.txt.
 # If you do not use version-control (e.g. Git), we recommend you keep a backup of your file if you turn this setting on.
 update_json_file: False
 # Does your file `json_file` have each variable on a new line? If so, set the indent here; no indent means contents

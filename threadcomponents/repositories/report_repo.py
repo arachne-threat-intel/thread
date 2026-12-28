@@ -9,7 +9,27 @@ class ReportRepository:
     def __init__(self, dao):
         self.dao = dao
 
-    async def save_reg_techniques(self, report_id, sentence, sentence_index, tech_start_date=None):
+    async def get_current_attack(self, attacks, tid):
+        """
+        Returns the attack to suggest given the database entries found for a technique: the attack itself if it is
+        current, the attack that MITRE replaced it with if it is retired, or None if there is no replacement.
+        """
+        for attack in attacks:
+            if not attack["inactive"]:
+                return attack
+        # See DataService.save_replacement_attacks() for how these are saved
+        for replacement in await self.dao.get("similar_words", {"similar_word": tid}):
+            for attack in await self.dao.get("attack_uids", {"uid": replacement["attack_uid"]}):
+                if not attack["inactive"]:
+                    return attack
+        return None
+
+    async def save_sentence_with_attacks(
+        self, report_id, sentence, sentence_index, attacks, name_suffix="", tech_start_date=None
+    ):
+        """Saves a sentence and the attacks suggested for it."""
+        # Different techniques can lead to the same attack: suggest it once
+        attacks = {attack["uid"]: attack for attack in attacks if attack}
         sentence_id = await self.dao.insert_with_backup(
             "report_sentences",
             {
@@ -17,43 +37,39 @@ class ReportRepository:
                 "text": sentence["text"],
                 "html": sentence["html"],
                 "sen_index": sentence_index,
-                "found_status": self.dao.db_true_val,
+                "found_status": self.dao.db_true_val if attacks else self.dao.db_false_val,
             },
         )
+        for attack in attacks.values():
+            data = {
+                "sentence_id": sentence_id,
+                "attack_uid": attack["uid"],
+                "attack_technique_name": attack["name"] + name_suffix,
+                "report_uid": report_id,
+                "attack_tid": attack["tid"],
+                "initial_model_match": self.dao.db_true_val,
+            }
+            if tech_start_date:
+                data.update({"start_date": tech_start_date})
+            await self.dao.insert_with_backup("report_sentence_hits", data)
+
+    async def save_reg_techniques(self, report_id, sentence, sentence_index, tech_start_date=None):
+        attacks = []
         for technique in sentence["reg_techniques_found"]:
             attack_uid = await self.dao.get("attack_uids", {"name": technique})
             if not attack_uid:
                 attack_uid = await self.dao.get("attack_uids", {"tid": technique})
                 if not attack_uid:
                     attack_uid = await self.dao.get("attack_uids", {"uid": technique})
-            attack_technique = attack_uid[0]["uid"]
-            attack_technique_name = "{} (r)".format(attack_uid[0]["name"])
-            attack_tid = attack_uid[0]["tid"]
-            data = {
-                "sentence_id": sentence_id,
-                "attack_uid": attack_technique,
-                "initial_model_match": self.dao.db_true_val,
-                "attack_technique_name": attack_technique_name,
-                "report_uid": report_id,
-                "attack_tid": attack_tid,
-            }
-            if tech_start_date:
-                data.update({"start_date": tech_start_date})
-            await self.dao.insert_with_backup("report_sentence_hits", data)
+            tid = attack_uid[0]["tid"] if attack_uid else technique
+            attacks.append(await self.get_current_attack(attack_uid, tid))
 
-    async def save_ml_techniques(self, report_id, sentence, sentence_index, tech_start_date=None):
-        sentence_id = await self.dao.insert_with_backup(
-            "report_sentences",
-            {
-                "report_uid": report_id,
-                "text": sentence["text"],
-                "html": sentence["html"],
-                "sen_index": sentence_index,
-                "found_status": self.dao.db_true_val,
-            },
+        await self.save_sentence_with_attacks(
+            report_id, sentence, sentence_index, attacks, name_suffix=" (r)", tech_start_date=tech_start_date
         )
 
-        saved_tids = set()
+    async def save_ml_techniques(self, report_id, sentence, sentence_index, tech_start_date=None):
+        attacks = []
         for technique_tid, technique_name in sentence["ml_techniques_found"]:
             attack_uid = await self.dao.get("attack_uids", {"tid": technique_tid})
 
@@ -68,46 +84,19 @@ class ReportRepository:
                 if similar_word and similar_word[0] and similar_word[0]["attack_uid"]:
                     attack_uid = await self.dao.get("attack_uids", {"uid": similar_word[0]["attack_uid"]})
 
-            # If the attack has still not been retrieved, report to user that this cannot be saved against the sentence
-            if not attack_uid:
+            attack = await self.get_current_attack(attack_uid, technique_tid)
+            # If there is no current attack, report to user that this cannot be saved against the sentence
+            if not attack:
                 logger.warning(
-                    " ".join(
-                        (
-                            "Sentence ID:",
-                            str(sentence_id),
-                            "ML Technique:",
-                            technique_tid,
-                            technique_name,
-                            "- Technique could not be retrieved from the database; "
-                            + "cannot save this technique's association with the sentence.",
-                        )
-                    )
+                    f"Report ID: {report_id} Sentence: {sentence_index} ML Technique: {technique_tid} {technique_name} "
+                    "- Technique is retired without a replacement or not in the database; "
+                    "cannot save this technique's association with the sentence."
                 )
-                # Skip this technique and continue with the next one
-                continue
+            attacks.append(attack)
 
-            attack_technique = attack_uid[0]["uid"]
-            attack_tech_name = attack_uid[0]["name"]
-            attack_tid = attack_uid[0]["tid"]
-
-            if attack_tid in saved_tids:
-                continue
-
-            # Allow 'inactive' attacks to be recorded: they will be filtered out when viewing/exporting a report
-            data = {
-                "sentence_id": sentence_id,
-                "attack_uid": attack_technique,
-                "attack_technique_name": attack_tech_name,
-                "report_uid": report_id,
-                "attack_tid": attack_tid,
-                "initial_model_match": self.dao.db_true_val,
-            }
-
-            if tech_start_date:
-                data.update({"start_date": tech_start_date})
-
-            await self.dao.insert_with_backup("report_sentence_hits", data)
-            saved_tids.add(attack_tid)
+        await self.save_sentence_with_attacks(
+            report_id, sentence, sentence_index, attacks, tech_start_date=tech_start_date
+        )
 
     async def set_report_categories(self, report_id, to_add, to_delete):
         """Executes the database operations to set the categories of a report."""

@@ -1,4 +1,5 @@
 import json
+from contextlib import suppress
 
 from aiohttp_jinja2 import web
 
@@ -10,7 +11,6 @@ STATUS = "current_status"
 DATE_WRITTEN = "date_written_str"
 START_DATE = "start_date_str"
 END_DATE = "end_date_str"
-MITRE_ATTACK_VERSION = 13.1
 
 
 def sanitise_filename(filename=""):
@@ -28,6 +28,7 @@ class ReportExporter:
         self.dao = services["dao"]
         self.data_svc = services["data_svc"]
         self.web_svc = services["web_svc"]
+        self.attack_data_svc = services["attack_data_svc"]
         self.is_local = self.web_svc.is_local
 
     async def check_request_for_export(self, request, action):
@@ -85,14 +86,21 @@ class ReportExporter:
         keywords["victims"].pop("groups")
         keywords["victims"]["categories"] = categories
         # Create the layer name and description
-        enterprise_layer_description = f"Enterprise techniques used by '{report_title}', ATT&CK v{MITRE_ATTACK_VERSION}"
+        attack_version = self.attack_data_svc.attack_version
+        enterprise_layer_description = f"Enterprise techniques used by '{report_title}'"
+        version_number = None
+        if attack_version:
+            enterprise_layer_description += f", ATT&CK v{attack_version}"
+            with suppress(ValueError):
+                version_number = float(attack_version)
 
         # Enterprise navigator layer
         enterprise_layer = {
             "name": report_title,
             "domain": "mitre-enterprise",
             "description": enterprise_layer_description,
-            "version": MITRE_ATTACK_VERSION,
+            # A number, as this has always been; null if we do not know which release our data is from
+            "version": version_number,
             "aggressors": {},
             "victims": {},
             "article_date_published": date_of,
