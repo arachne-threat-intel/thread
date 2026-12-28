@@ -51,7 +51,8 @@ Thank you for helping us keep Thread secure!
 
 Every pull request is checked by [Gitleaks](https://github.com/gitleaks/gitleaks) for passwords, keys, and the addresses
 of real servers and databases. It looks at every commit on the branch, including anything added and then removed. The
-log shows only a count. To see where they are, run version 8.30.0 on your own computer:
+log shows only a count. The check doesn't look for plain IP addresses in documents or Python code, so read those
+yourself. To see what it found, run version 8.30.0 on your own computer:
 
 ```bash
 GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
@@ -67,3 +68,6 @@ GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
 
 The check keeps failing while the value is in the branch's commits. For a made-up value, listing the fingerprint clears
 it. For a real one, a maintainer decides how to clear it.
+
+Maintainers: if a pull request adds to `.gitleaksignore`, merge it with a merge commit. A squash or rebase merge gives
+the commits new IDs, so the fingerprints stop matching and the check fails on `main` and every later pull request.
