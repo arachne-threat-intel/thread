@@ -46,3 +46,24 @@ To help keep your installation of Thread secure, we recommend the following best
 - **Access Controls:** Limit access to your Thread instance to only those who need it.
 
 Thank you for helping us keep Thread secure!
+
+## Secret scan
+
+Every pull request is checked by [Gitleaks](https://github.com/gitleaks/gitleaks) for passwords, keys, and the addresses
+of real servers and databases. It looks at every commit on the branch, including anything added and then removed. The
+log shows only a count. To see where they are, run version 8.30.0 on your own computer:
+
+```bash
+GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
+  gitleaks git . --log-opts="--diff-merges=remerge HEAD" --ignore-gitleaks-allow --redact=100 --verbose
+```
+
+- **A real password or key:** replace it at the service it belongs to straight away. This repository is public, so
+  treat it as already seen. Then report it by email as described above, not in an issue or pull request.
+- **The address of a real server or database** (a rule starting `address-`): take it out, and read it from a setting
+  instead. If it's ours, report it by email as described above.
+- **A made-up value, or an address that isn't sensitive:** use `db.example.com` or `203.0.113.10` if any address would do.
+  Otherwise add its fingerprint from the output to `.gitleaksignore`, with a comment saying what it is.
+
+The check keeps failing while the value is in the branch's commits. For a made-up value, listing the fingerprint clears
+it. For a real one, a maintainer decides how to clear it.
