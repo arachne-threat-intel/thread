@@ -34,7 +34,9 @@ jobs:
       run: |
         python -m pip install --upgrade pip setuptools wheel
         python -m pip install ruff
-        pip install -r requirements.txt
+        pip install --require-hashes -r requirements-lock.txt
+        # Nothing may be downloaded here, so this fails if the lock file no longer meets requirements.txt
+        pip install --no-index -r requirements.txt
     - name: Lint with Ruff
       run: |
         ruff check .
