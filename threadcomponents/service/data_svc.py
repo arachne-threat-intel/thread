@@ -14,6 +14,8 @@ from urllib.parse import quote
 import anyio
 
 from threadcomponents.constants import IOC, TTP
+from threadcomponents.database.thread_db import CREATE_END, find_create_statement_in_schema
+from threadcomponents.enums import ReportStatus
 
 # Text to set on attack descriptions where this originally was not set
 NO_DESC = "No description provided"
@@ -101,6 +103,48 @@ class DataService:
         # Proceed to build both schemas
         await self.dao.build(schema)
         await self.dao.build(copied_tables_schema, is_partial=True)
+
+    async def ensure_pasted_text_table(self):
+        """
+        Function to add the pasted-text table to a database which was built before Thread had it.
+        Unlike reload_database(), this applies to PostgreSQL and to installs which don't rebuild on launch.
+        """
+        table = "report_pasted_text"
+        schema_file = os.path.join(self.dir_prefix, "threadcomponents", "conf", "schema.sql")
+        async with await anyio.open_file(schema_file) as schema_opened:
+            schema = await schema_opened.read()
+
+        start, end = find_create_statement_in_schema(schema, table, find_closing_bracket=True)
+        if await self.dao.run_sql_list(sql_list=[(schema[start : end + len(CREATE_END)],)]):
+            return
+
+        # A database user who may not create tables is fine if the table has already been added for them
+        with suppress(Exception):
+            if await self.dao.raw_select(f"SELECT report_uid FROM {table} LIMIT 1") is not None:
+                return
+        raise RuntimeError(
+            f"Thread needs the database table `{table}` and could not create it. Create it with "
+            "`python main.py --build-db` (or run its CREATE TABLE statement from threadcomponents/conf/schema.sql), "
+            "then grant Thread's database user SELECT, INSERT, UPDATE and DELETE on it."
+        )
+
+    async def get_pasted_text(self, report_id):
+        """Function to return the text a user pasted for a report, or None if the report's text is to be fetched."""
+        rows = await self.dao.get("report_pasted_text", {"report_uid": report_id})
+        # len() raises if the database could not be read, so a failed read can't lead to fetching the source address
+        return rows[0]["text"] if len(rows) else None
+
+    async def get_pasted_report_ids(self):
+        """Function to return the IDs of the reports whose text was pasted."""
+        return set(await self.dao.raw_select("SELECT report_uid FROM report_pasted_text", single_col=True))
+
+    async def get_queued_pasted_urls(self):
+        """Function to return the source addresses of queued reports whose text was pasted."""
+        query = (
+            "SELECT reports.url FROM reports INNER JOIN report_pasted_text ON reports.uid = report_pasted_text.report_uid "
+            f"WHERE reports.current_status = {self.dao.db_qparam}"
+        )
+        return set(await self.dao.raw_select(query, parameters=(ReportStatus.QUEUE.value,), single_col=True))
 
     async def update_db_with_flattened_attack_data(self, attack_data):
         """
@@ -411,7 +455,9 @@ class DataService:
             search.update(criteria)
         # Execute the search on the reports table
         reports = await self.dao.get("reports", search)
+        pasted_ids = await self.get_pasted_report_ids()
         for report in reports:
+            report["text_pasted"] = report["uid"] in pasted_ids
             del report["uid"]  # Prevent ID reaching request-response
             title_quoted = quote(report["title"], safe="")
             edit_link = self.web_svc.get_route(self.web_svc.EDIT_KEY, param=title_quoted)
@@ -750,6 +796,7 @@ class DataService:
 
         # Get the confirmed hits as the above SQL query
         hits = await self.dao.raw_select(select_join_query, parameters=(report_id,))
+        is_pasted = await self.get_pasted_text(report_id) is not None
         techniques = []
         for hit in hits:
             # For each confirmed technique returned,
@@ -757,7 +804,8 @@ class DataService:
             technique = {
                 "model_score": hit["initial_model_match"],
                 "techniqueID": hit["attack_tid"],
-                "comment": await self.web_svc.remove_html_markup_and_found(hit["text"]),
+                # Pasted text is plain text, so anything which looks like HTML in it is part of the text and is kept
+                "comment": hit["text"] if is_pasted else await self.web_svc.remove_html_markup_and_found(hit["text"]),
                 "tech_start_date": hit.get("tech_start_date"),
                 "tech_end_date": hit.get("tech_end_date"),
             }
@@ -911,6 +959,7 @@ class DataService:
         keywords["victims"]["categories"] = [row.get("display_name", cat_code) for cat_code, row in categories.items()]
         keywords["victims"]["category_codes"] = list(categories.keys())
         all_data = {"report": report, "sentences": sentences, "indicators_of_compromise": indicators_of_compromise}
+        all_data["text_pasted"] = await self.get_pasted_text(report_id) is not None
         all_data.update(keywords)
         return all_data
 

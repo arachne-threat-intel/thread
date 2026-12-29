@@ -257,7 +257,41 @@ function submit_report(submitButton) {
   var title = document.getElementById("title");
   // Proceed with submitting if both fields are valid
   if (url.reportValidity() && title.reportValidity()) {
-    submit({"index":"insert_report", "url":url.value, "title":title.value}, submitButton);
+    var data = {"index":"insert_report", "url":url.value, "title":title.value};
+    // The optional report text: leave the request as it was when there is none
+    var textBox = document.getElementById("reportText");
+    if (textBox && textBox.value.trim()) {
+      if (!pastedTextFits(textBox)) {
+        return;
+      }
+      data.report_text = textBox.value;
+    }
+    submit(data, submitButton);
+  }
+}
+
+// Checked here too because a very large request is refused by the server without a message
+function pastedTextFits(textBox) {
+  var limit = Number($(textBox).data("max-length"));
+  // Count characters as the server does, rather than UTF-16 units
+  var length = Array.from(textBox.value.trim()).length;
+  if (length > limit) {
+    alert(`The report text is too long: it has ${length.toLocaleString("en")} characters and the limit is `
+          + `${limit.toLocaleString("en")}. Please shorten it and try again.`);
+    return false;
+  }
+  return true;
+}
+
+function addReportText(reportTitle, button) {
+  var textBox = $(button).parent().find("textarea")[0];
+  if (!textBox.value.trim()) {
+    alert("Please paste the report's text.");
+    return;
+  }
+  if (pastedTextFits(textBox)) {
+    restRequest("POST", {"index": "add_report_text", "report_title": reportTitle, "report_text": textBox.value},
+                page_refresh);
   }
 }
 

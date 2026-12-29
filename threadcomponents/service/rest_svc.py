@@ -16,6 +16,7 @@ from requests.exceptions import RequestException
 from threadcomponents.constants import REST_SUCCESS, TITLE, UID, URL
 from threadcomponents.enums import ReportStatus
 from threadcomponents.helpers.date import check_input_date
+from threadcomponents.helpers.pasted_text import clean_pasted_text, pasted_text_error
 from threadcomponents.managers.ioc_manager import IoCManager
 from threadcomponents.managers.mapping_manager import MappingManager
 from threadcomponents.managers.report_manager import ReportManager
@@ -175,7 +176,89 @@ class RestService:
         else:
             criteria["automatically_generated"] = [None]
 
+        # Report text is optional: without it, the report is fetched from its URL
+        text = criteria.pop("report_text", None)
+        if text is not None:
+            if not isinstance(text, str):
+                return {"error": "Error inserting report(s)."}
+            text = clean_pasted_text(text)
+            if text:
+                error = self._check_pasted_text(request, text)
+                if error:
+                    return error
+                criteria["report_text"] = [text]
+
         return await self._insert_batch_reports(request, criteria, 1, token=criteria.get("token"))
+
+    def _check_pasted_text(self, request, text):
+        """Function to return an error response if pasted text can't be accepted."""
+        if not self.web_svc.pasted_text_allowed(request.app):
+            return {"error": "Submitting report text is not available on this site.", "alert_user": 1}
+        error = pasted_text_error(text)
+        return {"error": error, "alert_user": 1} if error else None
+
+    async def add_report_text(self, request, criteria=None):
+        """Function to give a report which failed its text, and put it back in the queue."""
+        default_error = {"error": "Error adding report text."}
+        not_failed = {"error": "Text can only be added to a report which has failed.", "alert_user": 1}
+        # This also checks the user may act on this report
+        report, error = await self.report_manager.check_report_request_data_valid(
+            request, criteria, "add-report-text", [UID, "current_status", "error", URL], ["report_text"]
+        )
+        if error or not isinstance(criteria["report_text"], str):
+            return default_error
+
+        text = clean_pasted_text(criteria["report_text"])
+        if not text:
+            return {"error": "Please paste the report's text.", "alert_user": 1}
+        text_error = self._check_pasted_text(request, text)
+        if text_error:
+            return text_error
+        report_id, url = report[UID], report[URL]
+        try:
+            await self.web_svc.verify_url_without_request(request, url=url)
+        except (SystemError, ValueError) as e:
+            return {"error": f"URL checks failed: {e}", "alert_user": 1}
+
+        # Read the report again after the checks above, which may have let other requests run. Nothing from here to
+        # adding the report to the queue lets another request run, so the same report can't be queued twice
+        current = await self.dao.get("reports", {"uid": report_id})
+        if not (current and current[0]["error"] and current[0]["current_status"] == ReportStatus.QUEUE.value):
+            return not_failed
+        current = current[0]
+        queue = self.get_queue_for_user(token=current.get("token"))
+        if self.QUEUE_LIMIT and len(queue) + 1 > self.QUEUE_LIMIT:
+            return {"error": "The queue is full. Please try again when a report has left it.", "alert_user": 1}
+        if any(self.web_svc.urls_match_without_request(url, queued_url) for queued_url in queue):
+            return {"error": "A report with this URL is already in the queue.", "alert_user": 1}
+
+        update_data = {"error": self.dao.db_false_val}
+        self.report_manager.add_report_expiry(data=update_data, weeks=1)
+        sql_list = []
+        # Clear anything saved before the report failed, including the copies used to roll a report back
+        for table in ["report_sentence_queue_progress", "report_sentence_hits", "report_sentences", "original_html"]:
+            sql_list.append(await self.dao.delete(table, {"report_uid": report_id}, return_sql=True))
+            if table in self.dao.db.backup_table_list:
+                backup_table = f"{table}{self.dao.db.backup_table_suffix}"
+                sql_list.append(await self.dao.delete(backup_table, {"report_uid": report_id}, return_sql=True))
+        sql_list += [
+            await self.dao.delete("report_pasted_text", {"report_uid": report_id}, return_sql=True),
+            await self._pasted_text_insert(report_id, text),
+            await self.dao.update("reports", where={"uid": report_id}, data=update_data, return_sql=True),
+        ]
+        if not await self.dao.run_sql_list(sql_list=sql_list):
+            return default_error
+
+        current.update(update_data, error=self.dao.db_false_val)
+        await self.queue.put(current)
+        queue.append(url)
+        asyncio.create_task(self.check_queue())
+        return REST_SUCCESS.copy()
+
+    async def _pasted_text_insert(self, report_id, text):
+        """Function to return the SQL which saves the pasted text of a report."""
+        data = {"report_uid": report_id, "text": text}
+        return await self.dao.insert_generate_uid("report_pasted_text", data, return_sql=True)
 
     async def insert_csv(self, request, criteria=None):
         # Check for errors whilst updating request data with token (if applicable)
@@ -231,6 +314,8 @@ class RestService:
         limit_exceeded, duplicate_urls, malformed_urls, long_titles, long_urls = 0, 0, 0, 0, 0
         # Get the relevant queue for this user
         queue = self.get_queue_for_user(token=token)
+        # Queued addresses which must not be requested when checking for duplicates
+        pasted_urls = await self.data_svc.get_queued_pasted_urls()
 
         for row in range(row_count):
             # If a new report will exceed the queue limit, stop iterating through further reports
@@ -242,6 +327,8 @@ class RestService:
                 automatically_generated = (
                     batch["automatically_generated"][row] if "automatically_generated" in batch else None
                 )
+                # Only the single-report form can include text; a CSV file has no column for it
+                pasted_text = batch["report_text"][row] if "report_text" in batch else None
             # Check for malformed request parameters; AttributeError thrown if not strings
             except (AttributeError, KeyError):
                 return default_error
@@ -254,7 +341,10 @@ class RestService:
                 # Drop fragments
                 if "#" in url:
                     url = url[: url.index("#")]
-                await self.web_svc.verify_url(request, url=url)
+                if pasted_text:
+                    await self.web_svc.verify_url_without_request(request, url=url)
+                else:
+                    await self.web_svc.verify_url(request, url=url)
 
             # Raised if verify_url() fails
             except (RequestException, SystemError, ValueError) as ve:
@@ -293,7 +383,11 @@ class RestService:
                 # Before adding to the db, check that this submitted URL isn't already in the queue; if so, skip it
                 for queued_url in queue:
                     try:
-                        if self.web_svc.urls_match(testing_url=url, matches_with=queued_url):
+                        if pasted_text or queued_url in pasted_urls:
+                            is_match = self.web_svc.urls_match_without_request(url, queued_url)
+                        else:
+                            is_match = self.web_svc.urls_match(testing_url=url, matches_with=queued_url)
+                        if is_match:
                             skip_report = True
                             duplicate_urls += 1
                             break
@@ -309,7 +403,14 @@ class RestService:
             # Proceed to add to queue if report is not being skipped
             if not skip_report:
                 # Insert report into db and update temp_dict with inserted ID from db
-                temp_dict[UID] = await self.dao.insert_generate_uid("reports", temp_dict)
+                if pasted_text:
+                    # Save the report and its text together: a report saved without its text would be fetched
+                    report_insert = await self.dao.insert_generate_uid("reports", temp_dict, return_sql=True)
+                    text_insert = await self._pasted_text_insert(temp_dict[UID], pasted_text)
+                    if not await self.dao.run_sql_list(sql_list=[report_insert, text_insert]):
+                        return default_error
+                else:
+                    temp_dict[UID] = await self.dao.insert_generate_uid("reports", temp_dict)
                 temp_dict["techniques_threshold"] = batch.get("techniques_threshold")
                 # Finally, update queue and check queue when batch is finished
                 await self.queue.put(temp_dict)
@@ -434,26 +535,35 @@ class RestService:
         report_id = criteria[UID]
         logger.info("Beginning analysis for " + report_id)
 
-        original_html, newspaper_article = await self.web_svc.map_all_html(
-            criteria[URL], sentence_limit=self.SENTENCE_LIMIT
-        )
-        if original_html is None and newspaper_article is None:
-            logger.error("Skipping report; could not download url " + criteria[URL])
-            await self.error_report(criteria)
-            return
+        pasted_text = await self.data_svc.get_pasted_text(report_id)
+        if pasted_text is None:
+            original_html, newspaper_article = await self.web_svc.map_all_html(
+                criteria[URL], sentence_limit=self.SENTENCE_LIMIT
+            )
+            if original_html is None and newspaper_article is None:
+                logger.error("Skipping report; could not download url " + criteria[URL])
+                await self.error_report(criteria)
+                return
 
-        html_data = newspaper_article.text.replace("\n", "<br>")
-        article = {"title": criteria[TITLE], "html_text": html_data}
-        # Obtain the article date if possible
-        article_date = None
-        with suppress(ValueError):
-            article_date = find_date(criteria[URL])
-        # Check any obtained date is a sensible value to store in the database
-        with suppress(TypeError, ValueError):
-            check_input_date(article_date)
+            html_data = newspaper_article.text.replace("\n", "<br>")
+            article = {"title": criteria[TITLE], "html_text": html_data}
+            # Obtain the article date if possible
+            article_date = None
+            with suppress(ValueError):
+                article_date = find_date(criteria[URL])
+            # Check any obtained date is a sensible value to store in the database
+            with suppress(TypeError, ValueError):
+                check_input_date(article_date)
 
-        # Here we build the sentence dictionary
-        html_sentences = self.token_svc.tokenize_sentence(article["html_text"], sentence_limit=self.SENTENCE_LIMIT)
+            # Here we build the sentence dictionary
+            html_sentences = self.token_svc.tokenize_sentence(article["html_text"], sentence_limit=self.SENTENCE_LIMIT)
+        else:
+            # There is no page: nothing is requested, and finding the article date would need a request
+            original_html, article_date = [], None
+            html_sentences = self.token_svc.tokenize_sentence(
+                pasted_text, sentence_limit=self.SENTENCE_LIMIT, plain_text=True
+            )
+
         if not html_sentences:
             logger.error("Skipping report; could not retrieve sentences from url " + criteria[URL])
             await self.error_report(criteria)

@@ -51,6 +51,15 @@ CREATE TABLE IF NOT EXISTS report_sentence_queue_progress (
     FOREIGN KEY(report_uid) REFERENCES reports(uid) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS report_pasted_text (
+    -- A row here means a user pasted in the report's text, so Thread never fetches the report's source address
+    uid VARCHAR(60) PRIMARY KEY,
+    report_uid VARCHAR(60) UNIQUE,
+    -- The pasted plain text
+    text TEXT,
+    FOREIGN KEY(report_uid) REFERENCES reports(uid) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS categories (
     uid VARCHAR(60) PRIMARY KEY,
     -- The category key
