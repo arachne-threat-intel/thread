@@ -65,11 +65,10 @@ GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
 - **The address of a real server or database** (a rule starting `address-`): take it out, and read it from a setting
   instead. If it's ours, report it by email as described above.
 - **A made-up value, or an address that isn't sensitive:** use `db.example.com` or `203.0.113.10` if any address would do.
-  Otherwise add its fingerprint from the output to `.gitleaksignore`, on its own line. On the line above, add a comment
-  starting with `#` that says what it is. A comment on the same line stops the fingerprint working.
+  Otherwise add its fingerprint from the output to `.gitleaksignore`, with a comment on the line above saying what it is.
+  A comment on the same line stops the fingerprint working. Leave out the commit ID at the start, because merging can
+  change it: `docs/example.md:address-login-at-ip-address:12`, not
+  `1a2b3c...:docs/example.md:address-login-at-ip-address:12`. If the line has moved since, list its current number too.
 
 The check keeps failing while the value is in the branch's commits. For a made-up value, listing the fingerprint clears
 it. For a real one, a maintainer decides how to clear it.
-
-Maintainers: if a pull request adds to `.gitleaksignore`, merge it with a merge commit. A squash or rebase merge gives
-the commits new IDs, so the fingerprints stop matching and the check fails on `main` and every later pull request.
