@@ -1,0 +1,47 @@
+# Settings for the secret scan in .github/workflows/secret-scan.yml.
+title = "Thread secret scan"
+
+[extend]
+useDefault = true
+
+# Addresses of real servers and databases. They aren't passwords, so the default rules miss them, but they tell an
+# attacker where to aim. Read them from a setting, and use a made-up address such as db.example.com or 203.0.113.10 in
+# examples. SECURITY.md says what to do when one of these fails.
+[[rules]]
+id = "address-aws-hostname"
+description = "The address of an AWS database, server, cache or load balancer"
+regex = '''(?i)\b(?:[a-z0-9-]+\.)+(?:rds|cache|elb|elb\.[a-z0-9-]+|compute|compute-1|es|redshift)\.amazonaws\.com\b'''
+keywords = ["amazonaws.com"]
+
+    [[rules.allowlists]]
+    description = "The name AWS gives its own database monitoring service in permission settings"
+    regexes = ['''^monitoring\.rds\.amazonaws\.com$''']
+
+[[rules]]
+id = "address-login-at-ip-address"
+description = "A login name with a server's IP address, such as an SSH command"
+# Only the character before the @ matters, so ${USER}@, <user>@ and a database link with a password in it count too
+regex = '''[^\s@]@((?:\d{1,3}\.){3}\d{1,3})\b'''
+secretGroup = 1
+keywords = ["@"]
+
+    [[rules.allowlists]]
+    description = "Addresses that only work inside one computer or network, and ones reserved for examples"
+    regexes = ['''^(?:0|10|127)\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\.|^192\.168\.|^192\.0\.2\.|^198\.51\.100\.|^203\.0\.113\.''']
+
+[[rules]]
+id = "address-ip-address-in-setup-file"
+description = "A public IP address in a script or settings file"
+# It takes in the whole dotted number, so a longer one such as 1.2.3.4.5 can be let through below. It doesn't take in the
+# character after it, because that would hide a second address straight after the first.
+regex = '''(?:^|[^\d.])((?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\d*(?:\.\d+)*)'''
+secretGroup = 1
+path = '''(?i)(?:\.(?:sh|bash|ps1|ya?ml|toml|ini|cfg|conf|env|tf|tfvars|hcl|service)|(?:^|/)(?:Dockerfile|Makefile|\.env)[^/]*)$'''
+
+    [[rules.allowlists]]
+    description = "Addresses that only work inside one computer or network, and ones reserved for examples"
+    regexes = ['''^(?:0|10|127)\.|^169\.254\.|^172\.(?:1[6-9]|2\d|3[01])\.|^192\.168\.|^192\.0\.2\.|^198\.51\.100\.|^203\.0\.113\.''']
+
+    [[rules.allowlists]]
+    description = "Network masks, and version numbers that are too long to be an address"
+    regexes = ['''^255\.''', '''^(?:\d+\.){4}''', '''\d{4}''']
