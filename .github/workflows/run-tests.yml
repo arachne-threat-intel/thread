@@ -41,6 +41,9 @@ jobs:
     - name: Format with Ruff
       run: |
         ruff format --diff
+    - name: Download the language data
+      run: |
+        python -m threadcomponents.helpers.nltk_data
     - name: Run the tests
       run: |
         python -m unittest discover tests/

@@ -1,11 +1,11 @@
-import logging
 import re
 
-import nltk
 from html2text import html2text
 from nltk.corpus import stopwords
 from nltk.stem import SnowballStemmer
 from nltk.tokenize import PunktTokenizer
+
+from threadcomponents.helpers import nltk_data
 
 # Abbreviated words for sentence-splitting
 ABBREVIATIONS = {"dr", "vs", "mr", "mrs", "ms", "prof", "inc", "fig", "e.g", "i.e", "u.s"}
@@ -32,7 +32,6 @@ IPV4_REGEX = re.compile(
     re.VERBOSE,
 )
 IPV6_REGEX = re.compile(r"\b((?:[a-f0-9]{1,4}:|:){2,7}(?:[a-f0-9]{1,4}|:))\b", re.IGNORECASE | re.VERBOSE)
-logger = logging.getLogger(__name__)
 
 
 class TokenService:
@@ -154,25 +153,11 @@ class TokenService:
         return " ".join(lemmed)
 
     async def init(self):
-        await self.check_packs()
+        # Stop here if the language data has not been set up: nothing is downloaded while Thread is running
+        nltk_data.check()
 
         self.tokenizer_sen = PunktTokenizer()
         try:
             self.tokenizer_sen._params.abbrev_types.update(ABBREVIATIONS)
         except AttributeError:
             pass
-
-    async def check_packs(self):
-        try:
-            nltk.data.find("tokenizers/punkt_tab/english/")
-            logger.info("[*] Found punkt_tab")
-        except LookupError:
-            logger.warning("Could not find the punkt_tab pack, downloading now")
-            nltk.download("punkt_tab")
-
-        try:
-            nltk.data.find("corpora/stopwords")
-            logger.info("[*] Found stopwords")
-        except LookupError:
-            logger.warning("Could not find the stopwords pack, downloading now")
-            nltk.download("stopwords")
