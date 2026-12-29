@@ -5,6 +5,7 @@ from getpass import getpass
 import psycopg
 from psycopg.rows import dict_row, tuple_row
 
+from .identifiers import check_identifiers
 from .thread_db import ThreadDB
 
 logger = logging.getLogger(__name__)
@@ -230,6 +231,7 @@ class ThreadPostgreSQL(ThreadDB):
 
     async def get_column_as_list(self, table, column):
         """Overrides ThreadDB.get_column_as_list()"""
+        check_identifiers(table, [column])
         # Use the array() function to return the column as an object {array: <column values>}
         results = await self.raw_select(f"SELECT array(SELECT {column} FROM {table})")
         return results[0]["array"]  # Let a KeyError raise if 'array' doesn't work - this means the library changed
