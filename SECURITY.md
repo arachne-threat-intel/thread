@@ -52,8 +52,8 @@ Thank you for helping us keep Thread secure!
 Every pull request is checked by [Gitleaks](https://github.com/gitleaks/gitleaks) for passwords, keys, and the addresses
 of real servers and databases. It looks at every commit on the branch, including anything added and then removed. The
 log shows only a count. The check looks for a plain IP address only in scripts and settings files such as `.sh` and
-`.yml`, so check other files, including Python, JavaScript, HTML and JSON, yourself. To see what it found, run version
-8.30.0 on your own computer:
+`.yml`, so check other files, including documents, Python, JavaScript, HTML and JSON, yourself. To see what it found, run
+version 8.30.0 on your own computer:
 
 ```bash
 GIT_ATTR_SOURCE=4b825dc642cb6eb9a060e54bf8d69288fbee4904 \
@@ -77,4 +77,6 @@ Use Git 2.43 or later. If a line is marked `ERR`, the scan didn't finish, even i
 The check keeps failing while the value is in the branch's commits. For a made-up value, listing the fingerprint clears
 it. For a real one, a maintainer decides how to clear it.
 
-The scan also misses text saved as UTF-16, binary files, and anything in a commit message or a pull request's text.
+The scan also misses text saved as UTF-16, binary files, and anything in a commit message or a pull request's text. It
+skips some files completely, including SVG images, lock files such as `package-lock.json`, and jQuery and Bootstrap
+files, so check those yourself.
