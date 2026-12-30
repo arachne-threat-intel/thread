@@ -1,4 +1,5 @@
 import asyncio
+import itertools
 import time
 from unittest import TestCase, mock
 
@@ -140,7 +141,7 @@ class TestWhatIsLeftOut(TestCase):
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Cookie notice</h3><p>Pick one.</p></div>"))
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Your choices</h3><p>Pick one.</p></div>"))
         self.assertEqual([], read_middle("<div id='s-cookie-notice'><h3>Cookie notice</h3><p>Pick one.</p></div>"))
-        self.assertEqual([], read_middle("<div id='sidebar-top-picks'><h3>Top picks</h3><p>Pick one.</p></div>"))
+        self.assertEqual([], read_middle("<div id='sidebar-top'><h3>Top picks</h3><p>Pick one.</p></div>"))
 
     def test_the_recommendations_of_a_report_are_kept(self):
         cards = "<a href='/a'><h4>An award</h4></a><a href='/b'><h4>A holiday</h4></a>"
@@ -171,7 +172,7 @@ class TestWhatIsLeftOut(TestCase):
                 self.assertEqual(expected, lines_of(read_article(f"<body>{text}{section}<p>{TEXT}</p></body>"))[9:-1])
                 beside = f"<body><div><div>{text}</div>{section}</div></body>"
                 self.assertEqual(expected, lines_of(read_article(beside))[9:])
-        links = "".join(f"<li><a href='/{number}'>A story about shoes</a></li>" for number in range(3))
+        links = "".join(f"<li><a href='/{number}'>A story about some shoes</a></li>" for number in range(3))
         for name in ("recommended-actions", "related-activity"):
             with self.subTest(links=name):
                 self.assertEqual([], read_middle(f"<div class='{name}'><h2>For you</h2><ul>{links}</ul></div>"))
@@ -186,13 +187,20 @@ class TestWhatIsLeftOut(TestCase):
                 self.assertEqual(expected, lines_of(read_middle(f"<div>{sections}</div>")))
                 box = f"<div><h2><a href='{address}'>IOCs</a></h2><p>198.51.100.4</p></div>"
                 page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div>{box}</div></body>"
-                self.assertEqual(["IOCs", "198.51.100.4"], lines_of(read_article(page))[2:])
+                self.assertEqual(["IOCs", "198.51.100.4"], lines_of(read_article(page, base_url=PAGE_URL))[2:])
 
     def test_classes_which_say_what_is_near_an_element(self):
-        for name in ("print:my-4 my-8", "has-meta-font-size", "content-with-sidebar", "with-sidebar", "no-sidebar"):
+        for name in (
+            "print:my-4 my-8",
+            "has-meta-font-size",
+            "content-with-sidebar",
+            "with-sidebar",
+            "no-sidebar",
+            "author-note",
+        ):
             with self.subTest(name=name):
                 self.assertEqual([(PARAGRAPH, "It hides.")], read_middle(f"<div class='{name}'><p>It hides.</p></div>"))
-        for name in ("share print:my-4", "print:hidden", "no-print", "has-icon sidebar"):
+        for name in ("share print:my-4", "has-icon sidebar", "sidebar", "related-posts_box"):
             with self.subTest(name=name):
                 self.assertEqual([], read_middle(f"<div class='{name}'><p>Tell a friend.</p></div>"))
 
@@ -204,8 +212,9 @@ class TestWhatIsLeftOut(TestCase):
                 self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read)
                 self.assertEqual([], read_middle(f"<div><h3>{heading}</h3>{links}</div>"))
                 card = f"<div><a href='/a'><h4>An award</h4></a><p>{'A long summary of the award. ' * 5}</p></div>"
-                self.assertEqual([], read_middle(f"<div><h3>{heading}</h3>{card}</div>"))
-                self.assertEqual([], read_middle(f"<h3>{heading}</h3><div>{card * 3}</div>"))
+                text = f"<p>{TEXT}</p>" * 20
+                page = f"<article>{text}<h3>{heading}</h3><div>{card * 3}</div></article>"
+                self.assertEqual([TEXT, heading], lines_of(read_article(page, base_url=PAGE_URL)))
 
     def test_a_short_last_box_of_indicators_is_kept(self):
         for content in (f"<p>{HASHES[0]}</p>", "<p>evil[.]example[.]com</p>", "<ul><li>198.51.100.4</li></ul>"):
@@ -218,7 +227,7 @@ class TestWhatIsLeftOut(TestCase):
 
     def test_indicators_beside_their_heading_are_kept(self):
         lists = "<h3>Hosts</h3><p>198.51.100.4</p><p>update.example.org</p>"
-        after = "<h2>About Example</h2><p>We sell shoes.</p>"
+        after = "<div><h2>About Example</h2><p>We sell shoes.</p></div>"
         for content in (f"<h2>IOCs</h2>{lists}", f"<div><h2>IOCs</h2></div><div>{lists}</div>"):
             with self.subTest(content=content):
                 page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div>{content}{after}</div></body>"
@@ -268,11 +277,10 @@ class TestWhatIsLeftOut(TestCase):
         expected = [(HEADER, "Key findings"), (PARAGRAPH, "The actor used stolen passwords.")]
         self.assertEqual(expected, read_middle(f"<aside>{findings}</aside>"))
         for aside in (
-            "<aside><h3>In the news</h3><p>We won <a href='/x'>an award</a>.</p></aside>",
+            "<aside><h3>In the news</h3><p><a href='/x'>We have won an award again</a></p></aside>",
             "<aside><h3>Subscribe to our newsletter</h3><p>One email a week.</p></aside>",
             "<aside class='newsletter'><p>One email a week.</p></aside>",
             "<aside role='complementary'><p>One email a week.</p></aside>",
-            "<div><aside><p>We sell shoes.</p></aside></div>",
         ):
             with self.subTest(aside=aside):
                 self.assertEqual([], read_middle(aside))
@@ -284,6 +292,84 @@ class TestWhatIsLeftOut(TestCase):
     def test_a_comment_in_a_code_sample_is_kept(self):
         code = '<pre><code>run()<span class="comment"> # start it</span></code></pre>'
         self.assertEqual([(PARAGRAPH, "run() # start it")], read_middle(code))
+
+
+TOOLS = [("Rclone", "copies files"), ("AnyDesk", "gives remote access"), ("PsExec", "runs commands on hosts")] * 2
+
+BLOCKS = {
+    "list": ("<ul>{}</ul>", "<li>{}: {}</li>"),
+    "table": ("<table>{}</table>", "<tr><td>{}</td><td>{}</td></tr>"),
+    "definitions": ("<dl>{}</dl>", "<dt>{}</dt><dd>{}</dd>"),
+    "paragraphs": ("{}", "<p>{} {}</p>"),
+    "headings": ("{}", "<h3>{}</h3><p>{}</p>"),
+    "code": ("<pre>{}</pre>", "{} {}\n"),
+    "quote": ("<blockquote>{}</blockquote>", "<p>{} {}</p>"),
+    "aside": ("<aside><h3>Tools</h3>{}</aside>", "<p>{} {}</p>"),
+}
+LINKS = {
+    "no links": lambda name, use, link: (name, use),
+    "each name": lambda name, use, link: (link(name), use),
+    "in brackets": lambda name, use, link: (name, f"{use} ({link('guide')})"),
+    "everything": lambda name, use, link: (link(name), link(use)),
+}
+
+
+class TestWhatIsKept(TestCase):
+    """Lists, tables and other blocks inside an article are kept, whatever is linked in them and most names."""
+
+    def assert_kept(self, box, sites=("https://tools.example.org", "https://blog.example.com")):
+        """Checks every kind of block in the given box, at the start, middle and end of an article."""
+        text = [f"<p>{number}. {TEXT}</p>" for number in range(8)]
+        for (kind, (whole, part)), (links, add_links), site in itertools.product(BLOCKS.items(), LINKS.items(), sites):
+            if kind == "headings" and links in ("each name", "everything") and site.startswith("https://blog"):
+                continue  # these are the same as cards for other posts
+            tools = [
+                add_links(name, use, lambda words, address=f"{site}/{number}": f"<a href='{address}'>{words}</a>")
+                for number, (name, use) in enumerate(TOOLS)
+            ]
+            block = box.format(whole.format("".join(part.format(*tool) for tool in tools)))
+            for position in (0, 4, 8):
+                with self.subTest(box=box, kind=kind, links=links, site=site, position=position):
+                    page = f"<body><article>{''.join([*text[:position], block, *text[position:]])}</article></body>"
+                    read = "\n".join(lines_of(read_article(page, base_url=PAGE_URL)))
+                    for name, use in TOOLS[:3]:
+                        self.assertEqual((2, 2), (read.count(name), read.count(use)), read)
+                    self.assertEqual(8, read.count(TEXT))
+
+    def test_blocks_in_ordinary_boxes(self):
+        for box in (
+            "{}",
+            "<div>{}</div>",
+            "<figure class='wp-block-table'>{}</figure>",
+            "<section><h2>T</h2>{}</section>",
+        ):
+            self.assert_kept(box)
+
+    def test_blocks_in_boxes_whose_name_only_contains_a_word_for_what_is_around_an_article(self):
+        for word in sorted(article_text.SURROUNDING_WORDS):
+            self.assert_kept(
+                f"<section id='{word}-theft' class='acme-{word}-review'><h2>T</h2>{{}}</section>",
+                sites=["https://tools.example.org"],
+            )
+
+    def test_a_table_is_kept_whatever_its_box_is_called(self):
+        table = "<table><tr><td><a href='/1'>Rclone</a></td><td>copies files</td></tr></table>"
+        for name in ("sidebar", "related-posts", "newsletter"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    [(PARAGRAPH, "Rclone | copies files")], read_middle(f"<div class='{name}'>{table}</div>")
+                )
+
+    def test_links_to_other_pages_with_their_titles_are_left_out(self):
+        link = "<a href='/x'>Ten tips for a safer holiday season</a>"
+        for block in (
+            f"<p>{link}</p>",
+            f"<ul><li>{link}</li><li>{link}</li></ul>",
+            f"<div><h3>Read</h3><p>{link}</p></div>",
+        ):
+            with self.subTest(block=block):
+                self.assertEqual([], read_middle(block))
+                self.assertNotEqual([], read_middle(block.replace("'/x'", "'https://docs.example.org/x'")))
 
 
 class TestLines(TestCase):

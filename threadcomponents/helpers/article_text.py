@@ -3,10 +3,12 @@ Reads the article out of a web page: all of its text, in page order and once eac
 newsletter forms, cookie notices and footers around it.
 
 It works in three steps:
-1. leave out what is never part of an article, going by tags, roles, class names and headings such as "Related posts";
-2. find the element with the most paragraph text, then walk up from it and keep the neighbouring elements which also
-   hold text. Many sites split one article into several boxes and put the indicators of compromise in the last one, so
-   keeping a single element loses the end of the report;
+1. leave out what is certainly around an article: menus, footers and forms by their tag or role, boxes with a name such
+   as "related-posts" or "newsletter", what follows a heading such as "More posts", and cards for other pages of the site;
+2. find the article. This is the element with the most paragraph text, and what is around it until that is most of the
+   text on the page, as many sites split one article into several boxes. Everything else inside it is kept: a missing
+   indicator or piece of advice is worse than an extra line. What is outside is only kept when it looks like more of the
+   article, as the indicators are often in a box of their own at the end;
 3. turn what is left into lines of plain text. A table row is one line, so a hash stays beside its description.
 
 The page is untrusted. Only plain text and http(s) image addresses come out of here and nothing here makes a request.
@@ -36,6 +38,8 @@ MAX_IMAGE_URL_LENGTH = 800
 MAX_REPEATED_CELL_LENGTH, MAX_REPEATED_TEXT = 100, 100_000
 # A paragraph this long which was already read is a second copy, such as one for small screens
 MIN_DUPLICATE_LENGTH = 80
+# A link to another page of the site with this many words is the title of that page, and not the name of a thing
+MIN_TITLE_WORDS = 5
 CELL_SEPARATOR = " | "
 # How much of an element is read to check its heading or what it starts with. Headings inside headings would otherwise
 # have the same text read over and over
@@ -48,54 +52,54 @@ INLINE_TAGS = _names(
     "sub sup time tt u var wbr button"
 )
 # Elements which are one part of something larger
-PART_TAGS = {"p", "li", "td", "th", "tr", "dd", "dt", "blockquote", "pre", *HEADINGS}
+TABLE_PARTS = {"td", "th", "tr"}
+PART_TAGS = {"p", "li", *TABLE_PARTS, "dd", "dt", "blockquote", "pre", *HEADINGS}
 # Elements with nothing to read in them
 SILENT_TAGS = _names(
     "script style noscript template iframe object embed applet svg math canvas audio video button input select "
     "textarea head map"
 )
 # Elements and roles which are found around an article
-SURROUNDING_TAGS = {"nav", "footer", "aside", "dialog", "menu", "form"}
+SURROUNDING_TAGS = {"nav", "footer", "dialog", "menu", "form"}
 SURROUNDING_ROLES = _names("navigation banner contentinfo complementary search dialog alertdialog menu menubar toolbar")
-# The same, going by the words in the class or ID. Only for these elements: inside a code sample, "comment" is a colour
-NAMED_TAGS = _names("div section aside ul ol dl header p table li")
-SURROUNDING_NAMES = re.compile(
-    r"\b(?:nav|navbar|navigation|menu|submenu|megamenu|dropdown|breadcrumbs?|footer|cookies?|consent|gdpr|onetrust|"
-    r"newsletters?|subscribe|subscription|signup|share|sharing|sharedaddy|addtoany|social(?! engineering\b)|socials|"
-    r"related|recommended|sidebar|comments?|respond|disqus|promo|promos|promotion|advert|adverts|"
-    r"advertisement|ads?|popup|modal|pagination|pager|taboola|outbrain|byline|bio|authors?|meta|credits?|teasers?|"
-    r"tags|banner|print|cta|skip|copyright|disclaimer|imprint)\b"
+# The same, going by a class or ID. Every word in the name has to be one of these, with at least one from the first list:
+# "related-posts-box" is left out, but "related-malware" and "session-cookie-theft" can be parts of a report. Only for
+# these elements: inside a code sample, "comment" is a colour
+NAMED_TAGS = _names("div section aside ul ol dl header p li")
+SURROUNDING_WORDS = _names(
+    "ad addtoany ads advert advertisement adverts author authors banner bio breadcrumb breadcrumbs byline comment "
+    "commentlist comments consent cookie cookies copyright credits cta disclaimer disqus donate donation dropdown "
+    "footer gdpr imprint likes megamenu menu meta modal nav navbar navigation newsletter newsletters onetrust "
+    "outbrain pager pagination paywall popup promo promos promote promotion rating ratings recommended related "
+    "relatedposts respond share sharedaddy sharing sidebar signup skip social socials sponsor sponsored submenu "
+    "subscribe subscription taboola tags teaser teasers"
 )
-# Parts of a report have these names too, so a box with one is only left out when it is mostly links to other pages. The
-# advice in a report often links to a page about each setting
-UNSURE_NAMES = re.compile(
-    r"\b(?:recommendations?|recommended (?:actions?|controls?|mitigations?|remediations?|steps)"
-    r"|related (?:activity|attacks?|campaigns?|indicators?|infrastructure|iocs?|malware|techniques?|ttps?))\b"
+LAYOUT_WORDS = _names(
+    "area article articles aside bar base block blog body bottom box btn button buttons caption card cards col "
+    "column component container content crp css date details entry form full global grid group header heading "
+    "headline icon icons image images img info inline inner item items js large lead left link links list login "
+    "main media module more name news notice number outer overlay page panel policy post posts preferences profile "
+    "right row section settings sign single site small sticky stories story text title top up user view widget "
+    "widgets wp wrap wrapper yarpp"
+)
+# With one of these in it, a name is for a part of a report, such as "recommended-actions" or "session-cookie-theft"
+REPORT_WORDS = _names(
+    "abuse actions activity attack attacks campaign campaigns controls discovery engineering enumeration indicator "
+    "indicators infrastructure ioc iocs malware mitigation mitigations remediation steps technique techniques theft ttps"
 )
 SURROUNDING_HEADINGS = re.compile(
-    r"(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
-    r"(?:posts?|blogs?|articles?|stories|reading|reads?)\b"
-    r"|(?:related|recommended|more|latest)\s(?:content|news|resources|insights|topics)\b"
-    r"|more (?:from|like this|in this|on this)\b|you (?:may|might) (?:also )?(?:like|enjoy|be interested)"
-    r"|(?:read|up|what's) next\b|share (?:this|on)\b|subscribe(?:$| (?:to|for|now|today))|sign up (?:to|for|now|today)\b"
-    r"|(?:join|get) (?:our|the) (?:newsletter|mailing list)|stay (?:up to date|informed|connected|in touch)|follow us\b"
-    r"|table of contents$|leave a (?:reply|comment)|comments?$|about the authors?$|tags?:?$|(?:keep|continue) reading$)",
-    re.IGNORECASE,
-)
-# Headings which can also start a part of the report, such as "More from the loader" or "Recent posts by the actor". What
-# follows one of these is only left out when it links to other pages
-UNSURE_HEADINGS = re.compile(
-    r"more (?:from|in this|on this)\b|share on\b"
-    r"|(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
-    r"(?:posts?|blogs?|articles?|stories|reading|reads?|content|news|resources|insights|topics)\s+(?!(?:like|you|for you|to)\b)\w",
+    r"(?:(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
+    r"(?:posts?|blogs?|articles?|stories|reading|reads?)"
+    r"|(?:related|recommended|more|latest)\s(?:content|news|resources|insights|topics))"
+    r"(?:\s(?:like|you|for you|to)\b.*)?|more like this|you (?:may|might) (?:also )?(?:like|enjoy|be interested).*"
+    r"|(?:read|up|what's) next|share this.*|subscribe(?: (?:to|for|now|today).*)?|sign up (?:to|for|now|today).*"
+    r"|(?:join|get) (?:our|the) (?:newsletter|mailing list).*|stay (?:up to date|informed|connected|in touch).*"
+    r"|follow us.*|table of contents|leave a (?:reply|comment)|comments?|about the authors?|tags?"
+    r"|(?:keep|continue) reading)\W*",
     re.IGNORECASE,
 )
 INDICATOR_HEADINGS = re.compile(
     r".{0,40}?\b(?:iocs?|indicators?(?: of (?:compromise|attack))?)(?:\s?\([^)]*\))?:?$", re.IGNORECASE
-)
-NOTICES = re.compile(
-    r"(?:copyright\b|\u00a9|all rights reserved|(?:we|(?:this|our) (?:web)?site) uses? cookies|by continuing to use)",
-    re.IGNORECASE,
 )
 # A hash, or an address written so that it can't be clicked
 INDICATOR = re.compile(
@@ -110,13 +114,6 @@ REFERENCE_PAGE = re.compile(
 )
 REFERENCE = re.compile(
     r"TA?\d{4}(?:\.\d{3})?(?:\W.{0,80})?|.{0,80}\(TA?\d{4}(?:\.\d{3})?\)|CVE-\d{4}-\d{4,}(?:\s?\([^)]{0,80}\))?"
-)
-# In a class, "has-sidebar", "no-sidebar" and "content-with-sidebar" say what is near an element and not what it is.
-# "print:my-4" is a style for paper, though "print:hidden" and "no-print" are put on share buttons and the like
-_NOT_A_NAME = re.compile(r"\b(?:has|with|without)-\S+|\bno-(?!print)\S+|\bprint:(?!hidden)")
-# Notices whose ID can be the same as their heading
-NOTICE_IDS = re.compile(
-    r"cookies? (?:notice|policy|consent|settings|preferences|banner)|(?:our )?newsletter(?: (?:sign ?up|subscription|form))?"
 )
 _WORD_BREAK = re.compile(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])")
 _SPACES = re.compile(r"\s+")
@@ -134,11 +131,11 @@ def read_article(page, base_url=""):
         return []
     body = page_root.find("body")
     root = page_root if body is None else body
-    base_url = _base_url(page_root, base_url)
+    links = _Links(base_url, _base_url(page_root, base_url))
     _shorten(root)
-    left_out = _find_surroundings(root)
-    root = _find_article(root, left_out)
-    writer = _Writer(base_url, left_out)
+    left_out, doubtful = _find_surroundings(root, links)
+    root = _find_article(root, left_out, doubtful, links)
+    writer = _Writer(links.base_url, left_out)
     writer.write(root)
     return writer.blocks
 
@@ -196,10 +193,37 @@ def _is_reference(link, line):
     return REFERENCE_PAGE.match(link.get("href").strip()) is not None or REFERENCE.fullmatch(line) is not None
 
 
-def _is_in_sentence(before, after):
-    """Whether a sentence goes on around a link, from the text directly before and after it."""
-    before, after = (before or "").rstrip()[-1:], (after or "").lstrip()[:1]
-    return before.islower() or before == "," or after.islower() or after == ","
+class _Links:
+    """Tells where the links in a page go."""
+
+    def __init__(self, page_url, base_url):
+        self.base_url = base_url
+        self.known = {}
+        self.site, self.page = self._split(page_url)
+
+    @staticmethod
+    def _split(url):
+        """Returns the site and the page of an address."""
+        try:
+            parsed = urlparse(url)
+            return (parsed.hostname or "").removeprefix("www."), (parsed.netloc, parsed.path.rstrip("/"))
+        except ValueError:
+            return None, None
+
+    def _target(self, link):
+        address = (link.get("href") or "").strip()
+        if address not in self.known:
+            try:
+                self.known[address] = self._split(urljoin(self.base_url, address))
+            except ValueError:
+                self.known[address] = None, None
+        return self.known[address]
+
+    def is_to_this_page(self, link):
+        return (link.get("href") or "#").strip().startswith("#") or self._target(link)[1] == self.page
+
+    def is_to_this_site(self, link):
+        return self._target(link)[0] == self.site
 
 
 def _length(text):
@@ -209,11 +233,11 @@ def _length(text):
 class _Measures:
     """How much text each element holds, counted in one pass from the innermost elements out."""
 
-    def __init__(self, root, left_out):
+    def __init__(self, root, left_out, page_links):
+        self.page_links = page_links
         self.text, self.links, self.score = {}, {}, {}
-        self.link_count, self.linked_headings, self.menus = {}, {}, {}
-        # How many links in each element are in the middle of a sentence
-        self.sentence_links = {}
+        self.link_count, self.linked_headings, self.titles = {}, {}, {}
+        self.menus, self.menu_score, self.cards, self.in_cards = {}, {}, set(), {}
         # Whether each element holds a table, a code sample or a heading such as "IOCs", and a hash or defanged address
         self.data, self.indicators = {}, {}
         # How many links in each element name a technique or vulnerability
@@ -232,12 +256,11 @@ class _Measures:
         # "line" is the text directly in this element, which is what makes it a paragraph
         text = line = 0 if is_left_out else _length(element.text)
         links, link_count, score, linked_headings, data, indicators = 0, 0, 0.0, 0, False, False
-        references = sentence_links = 0
+        references = titles = 0
         if not is_left_out:
-            data = element.tag in ("table", "pre")
+            data = element.tag == "pre" or (element.tag == "table" and _is_data_table(element))
             # Text by text, as joining the cells of a table would run a hash into the word beside it
             indicators = _is_indicator(element.text)
-            before = element.text
             for child in element:
                 tail = _length(child.tail)
                 text += self.text[child] + tail
@@ -246,11 +269,7 @@ class _Measures:
                 score += self.score[child]
                 linked_headings += self.linked_headings[child]
                 references += self.references[child]
-                if child.tag in INLINE_TAGS and _is_in_sentence(before, child.tail):
-                    sentence_links += self.link_count[child]
-                else:
-                    sentence_links += self.sentence_links[child]
-                before = child.tail
+                titles += self.titles[child]
                 data = data or self.data[child]
                 indicators = indicators or self.indicators[child] or _is_indicator(child.tail)
                 line += tail
@@ -263,14 +282,22 @@ class _Measures:
                     references = 1
                 elif not ADDRESS.fullmatch(name):
                     links, link_count = text, 1
-                    if not linked_headings and next(element.iterdescendants(*HEADINGS), None) is not None:
-                        linked_headings = 1
+                    titles = int(
+                        len(name.split()) >= MIN_TITLE_WORDS
+                        and self.page_links.is_to_this_site(element)
+                        and not self.page_links.is_to_this_page(element)
+                    )
+                    # A heading which links to another page of this site is the title of a card for that page
+                    if next(element.iterdescendants(*HEADINGS), None) is not None:
+                        linked_headings = int(self.page_links.is_to_this_site(element))
             elif element.tag in HEADINGS:
                 line = 0
-                if links and all("#" in (a.get("href") or "#") for a in islice(element.iter("a"), 10)):
+                anchors = list(islice(element.iter("a"), 10)) if links else []
+                if anchors and all(self.page_links.is_to_this_page(link) for link in anchors):
                     # The heading links to itself, so that readers can copy its address
-                    links = link_count = 0
-                linked_headings = int(text > 0 and links > 0.8 * text)
+                    links = link_count = titles = 0
+                is_card = links > 0.8 * text and any(self.page_links.is_to_this_site(link) for link in anchors)
+                linked_headings = int(is_card)
                 # A heading which is a link, or is in one, is more likely to be the title of another report
                 if 0 < text < 80 and not links and INDICATOR_HEADINGS.match(_line(element)):
                     data = data or next(element.iterancestors("a"), None) is None
@@ -278,12 +305,25 @@ class _Measures:
                 score += 1 + min(line / 100, 5)
         self.text[element], self.links[element], self.score[element] = text, links, score
         self.link_count[element], self.linked_headings[element] = link_count, linked_headings
-        self.references[element], self.sentence_links[element] = references, sentence_links
+        self.references[element], self.titles[element] = references, titles
         self.data[element], self.indicators[element] = data and text > 0, indicators
+        in_cards = 0 if is_left_out else sum(self.in_cards[child] for child in element)
+        # A box which only has cards, or cards and a heading such as "More stories"
+        is_box_of_cards = in_cards > 0 and all(
+            child in self.cards or child.tag in HEADINGS or not self.text[child] for child in element
+        )
+        if (is_box_of_cards and element.tag not in {"li", *INLINE_TAGS}) or self._looks_like_cards(element):
+            self.cards.add(element)
+            in_cards = text
+            # What is around a set of cards isn't one because of them
+            self.linked_headings[element] = self.titles[element] = 0
+        self.in_cards[element] = in_cards
         if element.tag in ("ul", "ol") and self.is_menu(element):
-            self.menus[element] = text
+            self.menus[element], self.menu_score[element] = text, score
         else:
-            self.menus[element] = 0 if is_left_out else sum(self.menus[child] for child in element)
+            inside = () if is_left_out else element
+            self.menus[element] = sum(self.menus[child] for child in inside)
+            self.menu_score[element] = sum(self.menu_score[child] for child in inside)
 
     def plain_text(self, element):
         return self.text[element] - self.links[element]
@@ -291,31 +331,39 @@ class _Measures:
     def link_share(self, element):
         return self.links[element] / max(1, self.text[element])
 
+    def prose(self, element):
+        """The score of an element without the menus in it."""
+        return self.score[element] - self.menu_score[element]
+
     def menu_share(self, element):
         """How much of an element's text is links, or is in lists which are menus."""
         return max(self.links[element], self.menus[element]) / max(1, self.text[element])
 
-    def is_menu(self, element):
-        """Whether an element is a menu, including one with a sentence about each link."""
-        if element.tag in PART_TAGS or element.tag == "table":
-            return False
-        # Links in the middle of a sentence are not the entries of a menu: advice often links the name of each setting
-        links = self.link_count[element] - self.sentence_links[element]
-        most_links = 0.33 if links >= self.sentence_links[element] else 0.5
-        return self.is_link_list(element, most_links) or (links >= 5 and self.plain_text(element) < 60 * links)
+    def is_cards(self, element):
+        """Whether an element is a link to another page of this site with its title, or a set of cards for such pages."""
+        return element in self.cards
 
-    def is_link_list(self, element, most_links=0.5):
-        """Whether an element is mostly links, or is a set of cards which each link to another page."""
-        if element.tag in ("p", "table", "pre", *HEADINGS):
+    def _looks_like_cards(self, element):
+        if element.tag in {"li", *INLINE_TAGS}:
             return False
         cards = self.linked_headings[element]
-        return (cards >= 2 and self.plain_text(element) < 400 * cards) or self.link_share(element) > most_links
+        return (cards >= 2 and self.plain_text(element) < 200 * cards) or (
+            self.titles[element] > 0 and self.link_share(element) > 0.8
+        )
 
-    def links_to_other_pages(self, elements):
-        """Whether some elements hold a heading which is a link, or a good part of their text is links."""
-        if any(self.linked_headings[element] for element in elements):
+    def is_menu(self, element):
+        """
+        Whether an element is mostly links, or is a menu with a sentence about each link. Lists in a report can look the
+        same, so this is only for what is outside the article.
+        """
+        if element.tag in PART_TAGS or element.tag == "table":
+            return False
+        if self.is_cards(element) or self.link_share(element) > 0.5:
             return True
-        return sum(self.links[element] for element in elements) > 0.15 * sum(self.text[element] for element in elements)
+        # Advice in a report often links the name of each setting, but it has a heading
+        links = self.link_count[element]
+        is_like_menu = self.link_share(element) > 0.33 or (links >= 5 and self.plain_text(element) < 60 * links)
+        return is_like_menu and not _starts_with_heading(element)
 
     def holds_article_text(self, element, distance):
         """
@@ -325,34 +373,43 @@ class _Measures:
         """
         if self.data[element] or self.indicators[element] or self.references[element] > 1:
             return True
-        return self.score[element] >= 1.8 * min(distance, 3)
+        return self.score[element] >= 1.8 * min(2 * distance - 1, 4)
 
 
-def _find_surroundings(root):
+def _find_surroundings(root, links):
     """Step 1: returns the set of elements which are never part of an article."""
     left_out = {element for element in root.iter(*SILENT_TAGS) if not _is_heading_button(element)}
-    measures = _Measures(root, left_out)
+    measures = _Measures(root, left_out, links)
     # An element with a large share of the page is the article or the page's layout, whatever it is called. Some sites
     # put the whole page in a form, for example
     most = max(200, 0.3 * measures.plain_text(root))
+    doubtful = set()
+    in_tables = {inside for table in root.iter("table") if _is_data_table(table) for inside in table.iter()}
 
     def can_leave_out(element):
-        return element is not root and measures.plain_text(element) < most and not measures.indicators[element]
+        return (
+            element is not root
+            and measures.plain_text(element) < most
+            and not measures.indicators[element]
+            and not measures.data[element]
+            and element not in in_tables
+        )
 
     for element in measures.elements:
-        if _is_named_as_surrounding(element, measures) and can_leave_out(element):
-            left_out.add(element)
+        certain, possible = _is_named_as_surrounding(element)
+        if (certain or possible or measures.is_cards(element)) and can_leave_out(element):
+            (left_out if certain or measures.is_cards(element) else doubtful).add(element)
 
     for heading in measures.elements:
         if (
             heading.tag not in HEADINGS
             or measures.text[heading] >= 80
-            or not SURROUNDING_HEADINGS.match(_line(heading))
+            or not SURROUNDING_HEADINGS.fullmatch(_line(heading))
         ):
             continue
         # Leave out its section: the box it is the first thing in, or else what follows it up to the next heading
         box, parent = heading, heading.getparent()
-        while parent is not None and parent.tag not in ("main", "article") and can_leave_out(parent):
+        while parent.tag not in ("main", "article") and can_leave_out(parent) and measures.text[parent] < 2000:
             if _length(parent.text) or any(measures.text[before] for before in box.itersiblings(preceding=True)):
                 break
             box, parent = parent, parent.getparent()
@@ -362,13 +419,12 @@ def _find_surroundings(root):
                 if next(sibling.iter(*HEADINGS), None) is not None or not can_leave_out(sibling):
                     break
                 section.append(sibling)
-        if UNSURE_HEADINGS.match(_line(heading)):
-            # With cards after it which have headings of their own, look at those
-            following = heading.getnext() if section == [heading] else None
-            if not measures.links_to_other_pages(section if following is None else [following]):
-                continue
         left_out.update(section)
-    return left_out
+    return left_out, doubtful
+
+
+def _starts_with_heading(element):
+    return any(inside.tag in HEADINGS for inside in islice(element.iterdescendants(), 5))
 
 
 def _is_heading_button(element):
@@ -376,67 +432,33 @@ def _is_heading_button(element):
     return element.tag == "button" and element.getparent() is not None and element.getparent().tag in HEADINGS
 
 
-def _is_box_in_text(element, measures):
-    """Whether an <aside> is a part of the text such as "Key findings": it is beside a paragraph and has no links."""
-    if element.tag != "aside" or measures.link_count[element]:
-        return False
-    return any(beside is not None and beside.tag in PART_TAGS for beside in (element.getprevious(), element.getnext()))
-
-
-def _is_named_as_surrounding(element, measures):
-    if element.tag in SURROUNDING_TAGS and not _is_box_in_text(element, measures):
-        return True
-    if element.get("hidden") is not None:
-        return True
-    if (element.get("role") or "").lower() in SURROUNDING_ROLES:
-        return True
+def _is_named_as_surrounding(element):
+    """Returns whether an element is certainly around an article, going by its tag, role and name, and whether it may be."""
+    if element.tag in SURROUNDING_TAGS or (element.get("role") or "").lower() in SURROUNDING_ROLES:
+        return True, True
     if element.tag not in NAMED_TAGS:
-        return False
-    names = _words(_NOT_A_NAME.sub(" ", element.get("class") or "")) + _id_without_heading(element)
-    names = " ".join(names)
-    if SURROUNDING_NAMES.search(UNSURE_NAMES.sub(" ", names)):
-        return True
-    return UNSURE_NAMES.search(names) is not None and measures.is_link_list(element)
+        return False, False
+    names = [_words(name) for name in [*(element.get("class") or "").split(), element.get("id") or ""]]
+    # Very short words are ignored, as they are often a prefix such as "wp" or "s"
+    names = [{word for word in words if len(word) > 2 or word in ("ad", "no")} for words in names]
+    names = [words for words in names if words & SURROUNDING_WORDS and not words & REPORT_WORDS]
+    certain = any(words <= SURROUNDING_WORDS | LAYOUT_WORDS for words in names)
+    return certain, bool(names) or element.tag == "aside"
 
 
 def _words(text):
     return " ".join(_WORD_BREAK.split(text)).lower().split()
 
 
-def _id_without_heading(element):
-    """
-    Returns the words in the ID of an element, without its heading if the ID ends with that. Some sites make the ID of
-    each section from its heading: "session-cookie-theft" is not a cookie notice, and nor is "s-session-cookie-theft".
-    A heading of one word isn't enough, as in a "Newsletter" box.
-    """
-    name = _words(element.get("id") or "")
-    if len(name) < 2:
-        return name
-    # The heading is the first thing in the section, or in a box or two in there. An empty element can be before it
-    first = element
-    for _ in range(3):
-        first = next((child for child in islice(first, 5) if len(child) or child.text or child.tag in HEADINGS), None)
-        if first is None or first.tag in HEADINGS:
-            break
-    if first is None or first.tag not in HEADINGS:
-        return name
-    # Letters only, as "The actor's tools" can become "the-actors-tools"
-    heading = "".join(_words(_line(first)))
-    for start in range(min(3, len(name) - 1)):
-        if "".join(name[start:]) == heading and not NOTICE_IDS.fullmatch(" ".join(name[start:])):
-            return name[:start]
-    return name
-
-
-def _find_article(root, left_out):
+def _find_article(root, left_out, doubtful, links):
     """
     Step 2: adds what is outside the article to the elements which are left out.
     :return: the element which holds all of the article.
     """
-    measures = _Measures(root, left_out)
+    measures = _Measures(root, left_out | doubtful, links)
     points = {}
     for element, score in measures.score.items():
-        score -= sum(measures.score[child] for child in element if element not in left_out)
+        score -= sum(measures.score[child] for child in element if child in measures.score)
         if score <= 0:
             continue
         # A paragraph counts for the element it is in and, less, for the ones around that
@@ -450,11 +472,15 @@ def _find_article(root, left_out):
         return root
 
     article = max(points, key=lambda element: points[element] * (1 - measures.menu_share(element)))
-    for child in article:
-        # A list in the article can be of its references, so it has to be nearly all links to be left out
-        is_menu = measures.is_link_list if child.tag in ("ul", "ol") else measures.is_menu
-        if measures.text[child] > 40 and is_menu(child):
-            left_out.add(child)
+    # The best element can be one box of several, so go out to where most of the page's text is
+    enough = 0.6 * measures.prose(root)
+    while article is not root and article.tag != "main" and measures.prose(article) < enough:
+        parent = article.getparent()
+        _leave_out_ends(parent, article, measures, left_out)
+        article = parent
+    # What is inside the article is kept, whatever it is called
+    left_out.update(doubtful.difference(article.iter()))
+    measures = _Measures(root, left_out, links)
     distance = 0
     # In Final Fantasy VII the party has to walk out of Midgar to find that the story goes on: so does this
     while article is not root and article.tag != "main":
@@ -465,15 +491,27 @@ def _find_article(root, left_out):
     return article
 
 
+def _leave_out_ends(parent, article, measures, left_out):
+    """Function to leave out short pieces with no heading at the start and end of the article, such as a "Reply" box."""
+
+    def is_part(child):
+        if child is article or child.tag in PART_TAGS - TABLE_PARTS or measures.holds_article_text(child, 1):
+            return True
+        return measures.text[child] > 0 and next(child.iter(*HEADINGS), None) is not None
+
+    parts = [is_part(child) for child in parent]
+    first, last = parts.index(True), len(parts) - 1 - parts[::-1].index(True)
+    left_out.update(child for index, child in enumerate(parent) if not first <= index <= last)
+
+
 def _leave_out_neighbours(parent, article, measures, distance, left_out):
     """Function to leave out the elements beside the article which don't hold more of it."""
     children = list(parent)
     kept = [
         child is article
         or (
-            measures.holds_article_text(child, distance)
+            ((distance == 1 and child.tag in PART_TAGS - TABLE_PARTS) or measures.holds_article_text(child, distance))
             and not measures.is_menu(child)
-            and not NOTICES.match(_line(child))
         )
         for child in children
     ]
@@ -484,7 +522,7 @@ def _leave_out_neighbours(parent, article, measures, distance, left_out):
         first -= 1
     for index, child in enumerate(children):
         # Short pieces between two parts of the article, such as headings and images, belong to it too
-        between = first <= index <= last and not (measures.text[child] > 40 and measures.is_link_list(child))
+        between = first <= index <= last and not (measures.text[child] > 40 and measures.is_menu(child))
         if not (kept[index] or between):
             left_out.add(child)
 
@@ -503,7 +541,7 @@ def _keep_indicator_sections(children, article, kept, measures):
             is_start = kept[index] and is_only_heading and INDICATOR_HEADINGS.match(_line(heading))
             level = heading.tag if is_start else None
         elif level is not None:
-            kept[index] = kept[index] or not (measures.is_menu(child) or NOTICES.match(_line(child)))
+            kept[index] = kept[index] or not measures.is_menu(child)
 
 
 def image_url(element, base_url):
