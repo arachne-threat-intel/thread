@@ -45,7 +45,7 @@ class TestSentenceText(unittest.TestCase):
         for name, value in (("md5", MD5), ("sha1", SHA1), ("sha256", SHA256), ("sha512", SHA512)):
             with self.subTest(name=name):
                 text = f"The sample {name}={value}; was found on the host."
-                self.assertEqual(self.split(text), [f"The sample {name}=", value, "; was found on the host."])
+                self.assertEqual(self.split(text), [f"The sample {name}", f"={value};", "was found on the host."])
 
     def test_hashes_alone_on_lines_leave_no_junk(self):
         text = f"Hashes<br>{MD5}<br>{SHA256}<br>Done."
@@ -57,7 +57,9 @@ class TestSentenceText(unittest.TestCase):
             f"({MD5})": [f"({MD5})"],
             f"Files {MD5}, {SHA1}.": ["Files", f"{MD5},", f"{SHA1}."],
             f"See {MD5}.": ["See", f"{MD5}."],
-            f"{MD5}; then": [MD5, "; then"],
+            f"{MD5}; then": [f"{MD5};", "then"],
+            f"**{MD5}** - {SHA1}": [f"**{MD5}** -", SHA1],
+            f"sample_{MD5}.exe ran": ["sample", f"_{MD5}.", "exe ran"],
             f"203.0.113.5,{MD5}": ["203.0.113.5", f",{MD5}"],
         }
         for text, expected in cases.items():
@@ -225,6 +227,23 @@ class TestReportText(ThreadAppTest):
             with self.subTest(sentence=sentence["text"]):
                 data = {"index": "suggest_indicator_of_compromise", "sentence_id": sentence["uid"]}
                 self.assertEqual(await self.rest_svc.suggest_ioc(None, criteria=data), expected)
+
+    async def test_suggested_indicators_beside_a_hash(self):
+        """What separates a hash from another indicator is not part of that indicator's suggestion."""
+        separators = (",", ";", ":", "|", "=")
+        # "localhost" is suggested as 127.0.0.1, which is then refused
+        others = {"evil[.]test": "evil.test", "dropper.exe": "dropper.exe", "localhost": "127.0.0.1"}
+        lines, expected = [], []
+        for separator in separators:
+            for other, suggestion in others.items():
+                lines += [f"{MD5}{separator}{other}", f"{MD5}{separator} {other}", f"{other}{separator}{SHA256}"]
+                expected += [MD5, suggestion, MD5, suggestion, suggestion, SHA256]
+        report = await self.analyse(lines, limit=None)
+        suggested = []
+        for sentence in await self.data_svc.get_report_sentences(report["uid"]):
+            data = {"index": "suggest_indicator_of_compromise", "sentence_id": sentence["uid"]}
+            suggested.append(await self.rest_svc.suggest_ioc(None, criteria=data))
+        self.assertEqual(suggested, expected)
 
     async def test_sentence_saved_before_is_shown_as_it_was(self):
         """Reports analysed before now are not rewritten."""

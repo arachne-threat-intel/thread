@@ -73,26 +73,24 @@ class TokenService:
         """
         Split a line so that each hash is in a part of its own. Returns (text, type) for each part.
 
-        The punctuation on each side of a hash is made a part of its own, to be joined back on after IP addresses are
-        split out. Around a hash which is inside a web address or file path (a word with a slash in it), the character
-        on each side is left out instead.
+        The character on each side of a hash, such as the `=` and `;` in `md5=<hash>;`, stays with the hash. That keeps
+        it out of the text beside the hash, which can be an indicator too. Around a hash which is inside a web address
+        or file path (a word with a slash in it), the character on each side is left out instead.
         """
         parts, end = [], 0
         for word in re.finditer(r"\S+", line):
             in_address = "/" in word.group() or "\\" in word.group()
             for match in HASH_REGEX.finditer(line, word.start(), word.end()):
                 start, after = match.span()
-                # A letter on either side of a hash stays with its word
-                before = start - 1 if start > end and not line[start - 1].isalnum() else start
-                after_end = after + 1 if after < len(line) and not line[after].isalnum() else after
                 if in_address:
                     before, after_end = max(start - 1, end), after + 1
-                parts.append((line[end:before], None))
-                if not in_address:
-                    parts.append((line[before:start], None))
-                parts.append((match.group(), "hash"))
-                if not in_address:
-                    parts.append((line[after:after_end], None))
+                    text = match.group()
+                else:
+                    # A letter on either side of a hash stays with its word
+                    before = start - 1 if start > end and not line[start - 1].isalnum() else start
+                    after_end = after + 1 if after < len(line) and not line[after].isalnum() else after
+                    text = line[before:after_end]
+                parts += [(line[end:before], None), (text, "hash")]
                 end = after_end
         parts.append((line[end:], None))
         return [(text, kind) for text, kind in parts if text]
@@ -115,29 +113,19 @@ class TokenService:
     @staticmethod
     def __join_punctuation(parts):
         """
-        Splitting out a hash can leave punctuation on its own, such as the `;` after it, which is not a sentence. Add it
-        to the text before or after it; if there is only a hash or IP address there, it goes with the hash.
+        Splitting out a hash can leave only punctuation beside it, such as the `-` in `- <hash>`, which is not a
+        sentence. Add it to the hash.
         """
-        runs = []  # [text, type], with punctuation which was in two parts in one
-        for text, kind in parts:
-            is_punctuation = not kind and "::" not in text and not any(char.isalnum() for char in text)
-            kind = "punctuation" if is_punctuation else kind
-            if is_punctuation and runs and runs[-1][1] == "punctuation":
-                runs[-1][0] += text
-            else:
-                runs.append([text, kind])
-
         joined, waiting = [], ""  # `waiting` is punctuation which goes in front of the next part
-        for index, (text, kind) in enumerate(runs):
-            previous = joined[-1][1] if joined else "nothing"
-            following = runs[index + 1][1] if index + 1 < len(runs) else "nothing"
-            if kind != "punctuation" or "hash" not in (previous, following):
+        for index, (text, kind) in enumerate(parts):
+            is_punctuation = not kind and "::" not in text and not any(char.isalnum() for char in text)
+            if is_punctuation and joined and joined[-1][1] == "hash":
+                joined[-1][0] += text
+            elif is_punctuation and index + 1 < len(parts) and parts[index + 1][1] == "hash":
+                waiting = text
+            else:
                 joined.append([waiting + text, kind])
                 waiting = ""
-            elif previous is None or (previous == "hash" and following is not None):
-                joined[-1][0] += text
-            else:
-                waiting = text
         return [text for text, _kind in joined]
 
     def __split_line(self, line):
