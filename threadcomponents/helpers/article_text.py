@@ -62,10 +62,12 @@ NAMED_TAGS = _names("div section aside ul ol dl header p table li")
 SURROUNDING_NAMES = re.compile(
     r"\b(?:nav|navbar|navigation|menu|submenu|megamenu|dropdown|breadcrumbs?|footer|cookies?|consent|gdpr|onetrust|"
     r"newsletters?|subscribe|subscription|signup|share|sharing|sharedaddy|addtoany|social(?! engineering\b)|socials|"
-    r"related|recommended|recommendations?|sidebar|comments?|respond|disqus|promo|promos|promotion|advert|adverts|"
+    r"related|recommended|sidebar|comments?|respond|disqus|promo|promos|promotion|advert|adverts|"
     r"advertisement|ads?|popup|modal|pagination|pager|taboola|outbrain|byline|bio|authors?|meta|credits?|teasers?|"
     r"tags|banner|print|cta|skip|copyright|disclaimer|imprint)\b"
 )
+# A report's own recommendations have this name too, so a box with it is only left out when it links to other pages
+UNSURE_NAMES = re.compile(r"\brecommendations?\b")
 SURROUNDING_HEADINGS = re.compile(
     r"(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
     r"(?:posts?|blogs?|articles?|stories|reading|reads?)\b"
@@ -370,24 +372,26 @@ def _is_named_as_surrounding(element, measures):
         return True
     if element.tag not in NAMED_TAGS:
         return False
-    names = _NOT_A_NAME.sub(" ", element.get("class") or "")
-    if not _is_named_after_heading(element):
-        names += f" {element.get('id') or ''}"
-    return SURROUNDING_NAMES.search(" ".join(_WORD_BREAK.split(names)).lower()) is not None
+    names = _words(_NOT_A_NAME.sub(" ", element.get("class") or "")) + _id_without_heading(element)
+    names = " ".join(names)
+    if SURROUNDING_NAMES.search(names):
+        return True
+    return UNSURE_NAMES.search(names) is not None and measures.links_to_other_pages([element])
 
 
 def _words(text):
     return " ".join(_WORD_BREAK.split(text)).lower().split()
 
 
-def _is_named_after_heading(element):
+def _id_without_heading(element):
     """
-    Whether the ID of an element is only its heading, as some sites do for each section: "session-cookie-theft" is not a
-    cookie notice. One word isn't enough, as in a "Newsletter" box.
+    Returns the words in the ID of an element, without its heading if the ID ends with that. Some sites make the ID of
+    each section from its heading: "session-cookie-theft" is not a cookie notice, and nor is "s-session-cookie-theft".
+    A heading of one word isn't enough, as in a "Newsletter" box.
     """
     name = _words(element.get("id") or "")
-    if len(name) < 2 or NOTICE_IDS.fullmatch(" ".join(name)):
-        return False
+    if len(name) < 2:
+        return name
     # The heading is the first thing in the section, or in a box or two in there. An empty element can be before it
     first = element
     for _ in range(3):
@@ -395,9 +399,13 @@ def _is_named_after_heading(element):
         if first is None or first.tag in HEADINGS:
             break
     if first is None or first.tag not in HEADINGS:
-        return False
+        return name
     # Letters only, as "The actor's tools" can become "the-actors-tools"
-    return "".join(name) == "".join(_words(_line(first)))
+    heading = "".join(_words(_line(first)))
+    for start in range(min(3, len(name) - 1)):
+        if "".join(name[start:]) == heading and not NOTICE_IDS.fullmatch(" ".join(name[start:])):
+            return name[:start]
+    return name
 
 
 def _find_article(root, left_out):

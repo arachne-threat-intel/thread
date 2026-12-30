@@ -131,6 +131,7 @@ class TestWhatIsLeftOut(TestCase):
             "<section id='the-actors-share-discovery'><h2>The actor's share discovery</h2><p>It hides.</p></section>",
             "<section id='share-discovery'><span id='top'></span><h2>Share discovery</h2><p>It hides.</p></section>",
             "<div id='section-social-engineering'><h2>Social engineering</h2><p>It hides.</p></div>",
+            "<section id='s-session-cookie-theft'><h2>Session cookie theft</h2><p>It hides.</p></section>",
         ):
             with self.subTest(section=section):
                 self.assertEqual((PARAGRAPH, "It hides."), read_middle(section)[-1])
@@ -138,6 +139,17 @@ class TestWhatIsLeftOut(TestCase):
         self.assertEqual([], read_middle("<div id='newsletter-signup'><h3>Newsletter signup</h3><p>Weekly.</p></div>"))
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Cookie notice</h3><p>Pick one.</p></div>"))
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Your choices</h3><p>Pick one.</p></div>"))
+        self.assertEqual([], read_middle("<div id='s-cookie-notice'><h3>Cookie notice</h3><p>Pick one.</p></div>"))
+        self.assertEqual([], read_middle("<div id='sidebar-top-picks'><h3>Top picks</h3><p>Pick one.</p></div>"))
+
+    def test_the_recommendations_of_a_report_are_kept(self):
+        cards = "<a href='/a'><h4>An award</h4></a><a href='/b'><h4>A holiday</h4></a>"
+        for box in ("section id='recommendations'", "div class='report-recommendations'"):
+            with self.subTest(box=box):
+                tag = box.split()[0]
+                advice = f"<{box}><h2>Recommendations</h2><ul><li>Block shortcut files.</li></ul></{tag}>"
+                self.assertEqual(["Recommendations", "Block shortcut files."], lines_of(read_middle(advice)))
+                self.assertEqual([], read_middle(f"<{box}><h2>Recommendations</h2>{cards}</{tag}>"))
 
     def test_headings_which_link_to_themselves(self):
         for address in ("#part", "https://blog.example.com/reports/copper-lantern#part"):
