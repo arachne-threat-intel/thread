@@ -66,8 +66,12 @@ SURROUNDING_NAMES = re.compile(
     r"advertisement|ads?|popup|modal|pagination|pager|taboola|outbrain|byline|bio|authors?|meta|credits?|teasers?|"
     r"tags|banner|print|cta|skip|copyright|disclaimer|imprint)\b"
 )
-# A report's own recommendations have this name too, so a box with it is only left out when it links to other pages
-UNSURE_NAMES = re.compile(r"\brecommendations?\b")
+# Parts of a report have these names too, so a box with one is only left out when it is mostly links to other pages. The
+# advice in a report often links to a page about each setting
+UNSURE_NAMES = re.compile(
+    r"\b(?:recommendations?|recommended (?:actions?|controls?|mitigations?|remediations?|steps)"
+    r"|related (?:activity|attacks?|campaigns?|indicators?|infrastructure|iocs?|malware|techniques?|ttps?))\b"
+)
 SURROUNDING_HEADINGS = re.compile(
     r"(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
     r"(?:posts?|blogs?|articles?|stories|reading|reads?)\b"
@@ -192,6 +196,12 @@ def _is_reference(link, line):
     return REFERENCE_PAGE.match(link.get("href").strip()) is not None or REFERENCE.fullmatch(line) is not None
 
 
+def _is_in_sentence(before, after):
+    """Whether a sentence goes on around a link, from the text directly before and after it."""
+    before, after = (before or "").rstrip()[-1:], (after or "").lstrip()[:1]
+    return before.islower() or before == "," or after.islower() or after == ","
+
+
 def _length(text):
     return len(" ".join(text.split())) if text else 0
 
@@ -202,6 +212,8 @@ class _Measures:
     def __init__(self, root, left_out):
         self.text, self.links, self.score = {}, {}, {}
         self.link_count, self.linked_headings, self.menus = {}, {}, {}
+        # How many links in each element are in the middle of a sentence
+        self.sentence_links = {}
         # Whether each element holds a table, a code sample or a heading such as "IOCs", and a hash or defanged address
         self.data, self.indicators = {}, {}
         # How many links in each element name a technique or vulnerability
@@ -220,11 +232,12 @@ class _Measures:
         # "line" is the text directly in this element, which is what makes it a paragraph
         text = line = 0 if is_left_out else _length(element.text)
         links, link_count, score, linked_headings, data, indicators = 0, 0, 0.0, 0, False, False
-        references = 0
+        references = sentence_links = 0
         if not is_left_out:
             data = element.tag in ("table", "pre")
             # Text by text, as joining the cells of a table would run a hash into the word beside it
             indicators = _is_indicator(element.text)
+            before = element.text
             for child in element:
                 tail = _length(child.tail)
                 text += self.text[child] + tail
@@ -233,6 +246,11 @@ class _Measures:
                 score += self.score[child]
                 linked_headings += self.linked_headings[child]
                 references += self.references[child]
+                if child.tag in INLINE_TAGS and _is_in_sentence(before, child.tail):
+                    sentence_links += self.link_count[child]
+                else:
+                    sentence_links += self.sentence_links[child]
+                before = child.tail
                 data = data or self.data[child]
                 indicators = indicators or self.indicators[child] or _is_indicator(child.tail)
                 line += tail
@@ -260,7 +278,7 @@ class _Measures:
                 score += 1 + min(line / 100, 5)
         self.text[element], self.links[element], self.score[element] = text, links, score
         self.link_count[element], self.linked_headings[element] = link_count, linked_headings
-        self.references[element] = references
+        self.references[element], self.sentence_links[element] = references, sentence_links
         self.data[element], self.indicators[element] = data and text > 0, indicators
         if element.tag in ("ul", "ol") and self.is_menu(element):
             self.menus[element] = text
@@ -281,8 +299,10 @@ class _Measures:
         """Whether an element is a menu, including one with a sentence about each link."""
         if element.tag in PART_TAGS or element.tag == "table":
             return False
-        links = self.link_count[element]
-        return self.is_link_list(element, most_links=0.33) or (links >= 5 and self.plain_text(element) < 60 * links)
+        # Links in the middle of a sentence are not the entries of a menu: advice often links the name of each setting
+        links = self.link_count[element] - self.sentence_links[element]
+        most_links = 0.33 if links >= self.sentence_links[element] else 0.5
+        return self.is_link_list(element, most_links) or (links >= 5 and self.plain_text(element) < 60 * links)
 
     def is_link_list(self, element, most_links=0.5):
         """Whether an element is mostly links, or is a set of cards which each link to another page."""
@@ -374,9 +394,9 @@ def _is_named_as_surrounding(element, measures):
         return False
     names = _words(_NOT_A_NAME.sub(" ", element.get("class") or "")) + _id_without_heading(element)
     names = " ".join(names)
-    if SURROUNDING_NAMES.search(names):
+    if SURROUNDING_NAMES.search(UNSURE_NAMES.sub(" ", names)):
         return True
-    return UNSURE_NAMES.search(names) is not None and measures.links_to_other_pages([element])
+    return UNSURE_NAMES.search(names) is not None and measures.is_link_list(element)
 
 
 def _words(text):

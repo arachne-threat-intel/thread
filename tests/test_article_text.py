@@ -151,6 +151,31 @@ class TestWhatIsLeftOut(TestCase):
                 self.assertEqual(["Recommendations", "Block shortcut files."], lines_of(read_middle(advice)))
                 self.assertEqual([], read_middle(f"<{box}><h2>Recommendations</h2>{cards}</{tag}>"))
 
+    def test_advice_which_links_to_a_page_about_each_setting_is_kept(self):
+        advice = [
+            ("", "Turn on tamper protection", " in the settings of your antivirus."),
+            ("Run ", "endpoint detection in block mode", " so that it can stop files which others miss."),
+            ("Turn on ", "attack surface reduction rules", " to prevent common techniques."),
+            ("Require ", "multifactor authentication", " for all users, with no exceptions."),
+            ("Read the ", "guide for administrators", " before you change anything."),
+        ]
+        items = "".join(
+            f"<li>{before}<a href='https://docs.example.org/{number}'>{link}</a>{after}</li>"
+            for number, (before, link, after) in enumerate(advice)
+        )
+        expected = ["What to do", *["".join(parts) for parts in advice]]
+        text = "".join(f"<p>{number}. {TEXT}</p>" for number in range(9))
+        for name in ("content", "recommendations", "recommended-actions", "related-activity"):
+            with self.subTest(name=name):
+                section = f"<section class='{name}'><h2>What to do</h2><ul>{items}</ul></section>"
+                self.assertEqual(expected, lines_of(read_article(f"<body>{text}{section}<p>{TEXT}</p></body>"))[9:-1])
+                beside = f"<body><div><div>{text}</div>{section}</div></body>"
+                self.assertEqual(expected, lines_of(read_article(beside))[9:])
+        links = "".join(f"<li><a href='/{number}'>A story about shoes</a></li>" for number in range(3))
+        for name in ("recommended-actions", "related-activity"):
+            with self.subTest(links=name):
+                self.assertEqual([], read_middle(f"<div class='{name}'><h2>For you</h2><ul>{links}</ul></div>"))
+
     def test_headings_which_link_to_themselves(self):
         for address in ("#part", "https://blog.example.com/reports/copper-lantern#part"):
             sections = "".join(
