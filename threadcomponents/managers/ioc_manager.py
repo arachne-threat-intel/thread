@@ -3,7 +3,12 @@ import re
 from threadcomponents.constants import REST_IGNORED, REST_SUCCESS, UID
 from threadcomponents.helpers.ip_address import check_if_public_ip
 from threadcomponents.managers.base_manager import ReportEntityManager
-from threadcomponents.service.token_svc import ADDRESS_CHARS, HASH_REGEX, IPV6_REGEX
+from threadcomponents.service.token_svc import ADDRESS_REGEX, HASH_REGEX, IPV6_REGEX
+
+# The rest of a host name around a hash, such as `.example.com` or `.example[.]com` after it or `www.` before it
+DOT = r"(?:[\[(]?\.[\])]?|[\[(]dot[\])])"
+HOST_AFTER_REGEX = re.compile(rf"{DOT}[\w-]+{DOT}\w")
+HOST_BEFORE_REGEX = re.compile(rf"\w{DOT}$")
 
 
 class IoCManager(ReportEntityManager):
@@ -96,12 +101,18 @@ class IoCManager(ReportEntityManager):
         Function to return the hash or IPv6 address which a sentence consists of, without what is attached to it in the
         report (such as `md5=` or a `;`). Returns None if there is more to the sentence, such as the rest of a URL.
         """
-        if any(char in text for char in ADDRESS_CHARS):
+        hashes = list(HASH_REGEX.finditer(text))
+        if len(hashes) == 1:
+            before, after = text[: hashes[0].start()], text[hashes[0].end() :]
+            if not any(char.isalnum() for char in before + after):
+                return hashes[0].group()
+
+        if ADDRESS_REGEX.search(text):
             return None
 
-        hashes = HASH_REGEX.findall(text)
         if len(hashes) == 1 and sum(any(char.isalnum() for char in word) for word in text.split()) == 1:
-            return hashes[0]
+            in_host_name = HOST_AFTER_REGEX.match(after) or HOST_BEFORE_REGEX.search(before)
+            return None if in_host_name else hashes[0].group()
 
         ipv6 = IPV6_REGEX.search(text)
         if ipv6 and not any(char.isalnum() for char in text[: ipv6.start(1)] + text[ipv6.end(1) :]):
@@ -143,7 +154,7 @@ class IoCManager(ReportEntityManager):
 
         # Replacements to make at the beginning and end of the string
         replace_start = ("*",) + self.web_svc.BULLET_POINTS + self.web_svc.HYPHENS
-        replace_end = (".",) + self.web_svc.HYPHENS
+        replace_end = (".", ";", "|") + self.web_svc.HYPHENS
         replace_start_pattern = "^[{}]+".format(re.escape("".join(replace_start)))
         replace_end_pattern = "[{}]+$".format(re.escape("".join(replace_end)))
 

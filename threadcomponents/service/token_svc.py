@@ -32,9 +32,9 @@ IPV4_REGEX = re.compile(
 )
 IPV6_REGEX = re.compile(r"\b((?:[a-f0-9]{1,4}:|:){2,7}(?:[a-f0-9]{1,4}|:))\b", re.IGNORECASE | re.VERBOSE)
 # Text joined to a hash with one of these is part of a web address, file path or email address
-ADDRESS_CHARS = "/\\@"
-# Where to separate hashes which are listed with no spaces between them
-HASH_SEPARATOR_REGEX = re.compile(r"[,;|:]")
+ADDRESS_REGEX = re.compile(r"[/\\@]|\?\w")
+# The items of a list which has no spaces, each with the separators after it
+LIST_ITEM_REGEX = re.compile(r"[^,;|]*(?:[,;|]+|$)")
 # The longest sentence which is saved whole: rest_svc cuts anything longer when saving it. A sentence's HTML is the same
 # string, and so is within its own, larger, limit
 MAX_TEXT_LENGTH = 799
@@ -75,25 +75,64 @@ class TokenService:
         return corrected_sentences
 
     @staticmethod
-    def __split_by_indicator(line):
+    def __split_list(word):
+        """
+        Split a word (text with no spaces) which has hashes in it, such as `<hash>,<hash>` or a row of a table pasted as
+        `https://example.com/a.bin,<hash>`. Returns the parts, which join up to the same word.
+        A list inside an address, such as `https://example.com/<hash>;<hash>`, is part of that address and is not split.
+        """
+        items = [item for item in LIST_ITEM_REGEX.findall(word) if item]
+        parts = []
+        # What the part being built has in it so far
+        has_hash = has_address = is_lone_hash = False
+        for item in items:
+            hashes = HASH_REGEX.findall(item)
+            rest = HASH_REGEX.sub("", item)
+            is_address = bool(ADDRESS_REGEX.search(rest)) and any(char.isalnum() for char in rest)
+            is_hash = len(hashes) == 1 and not any(char.isalnum() for char in rest)
+            if has_address:
+                split = is_hash and not has_hash
+            else:
+                split = is_lone_hash or bool(hashes)
+            if parts and not split:
+                parts[-1] += item
+                has_hash, has_address, is_lone_hash = has_hash or bool(hashes), has_address or is_address, False
+            else:
+                parts.append(item)
+                has_hash, has_address, is_lone_hash = bool(hashes), is_address, is_hash
+        return parts
+
+    @classmethod
+    def __split_by_indicator(cls, line):
         """
         Split a line so that hashes and IP addresses are in sentences of their own. No text is removed.
-        A hash keeps whatever is attached to it, such as `md5=` or a `;`. Hashes listed with no spaces between them are
-        separated, unless they are in a web address or file path.
+        A hash keeps whatever is attached to it, such as `md5=` or a `;`. Indicators listed with no spaces between them
+        are separated, but a web address or file path with a hash in it is kept whole.
         """
         cuts = {len(line)}
         taken = bytearray(len(line))  # marks the characters which are already in an indicator
         for word in re.finditer(r"\S+", line):
-            hashes = list(HASH_REGEX.finditer(line, *word.span()))
-            if not hashes:
+            if not HASH_REGEX.search(word.group()):
                 continue
             cuts.update(word.span())
-            taken[word.start() : word.end()] = b"\x01" * len(word.group())
-            if not any(char in word.group() for char in ADDRESS_CHARS):
-                for current, following in pairwise(hashes):
-                    separator = HASH_SEPARATOR_REGEX.search(line, current.end(), following.start())
-                    if separator:
-                        cuts.add(separator.end())
+            start = word.start()
+            for part in cls.__split_list(word.group()):
+                end = start + len(part)
+                cuts.add(end)
+                hashes = list(HASH_REGEX.finditer(part))
+                rest = HASH_REGEX.sub("", part)
+                only_hashes = not any(char.isalnum() for char in rest)
+                if hashes and ADDRESS_REGEX.search(rest) and not only_hashes:
+                    taken[start:end] = b"\x01" * len(part)
+                else:
+                    for match in hashes:
+                        taken[start + match.start() : start + match.end()] = b"\x01" * len(match.group())
+                    for current, following in pairwise(hashes):
+                        # Any punctuation separates hashes if there is nothing else, such as in `<hash>/<hash>`
+                        cut = current.end() if only_hashes else part.find(":", current.end(), following.start())
+                        if cut >= 0:
+                            cuts.add(start + cut + 1)
+                start = end
         for regex in (IPV4_REGEX, IPV6_REGEX):
             for match in regex.finditer(line):
                 start, end = match.span(1)

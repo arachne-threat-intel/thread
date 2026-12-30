@@ -67,12 +67,25 @@ class TestSentenceText(unittest.TestCase):
 
     def test_hashes_listed_without_spaces_are_separated(self):
         cases = {
-            f"Files {MD5},{SHA1},{SHA256},a.exe here": ["Files", f"{MD5},", f"{SHA1},", f"{SHA256},a.exe", "here"],
+            f"Files {MD5},{SHA1},{SHA256},a.exe here": ["Files", f"{MD5},", f"{SHA1},", f"{SHA256},", "a.exe", "here"],
             f"{MD5}:{SHA256}": [f"{MD5}:", SHA256],
             f"md5={MD5};sha1={SHA1};": [f"md5={MD5};", f"sha1={SHA1};"],
-            f"a.exe,{MD5},b.exe,{SHA1}": [f"a.exe,{MD5},", f"b.exe,{SHA1}"],
+            f"a.exe,{MD5},b.exe,{SHA1}": ["a.exe,", f"{MD5},", "b.exe,", SHA1],
+            f"{MD5}/{SHA1}-{SHA256}": [f"{MD5}/", f"{SHA1}-", SHA256],
+            f"{MD5}.exe:{SHA1}": [f"{MD5}.exe:", SHA1],
+            # Rows with other kinds of indicator
+            f"203.0.113.5,{MD5}": ["203.0.113.5,", MD5],
+            f"{MD5};2001:db8::1;203.0.113.6": [f"{MD5};", "2001:db8::1;", "203.0.113.6"],
+            f"evil[.]test|{MD5}|{SHA1}": ["evil[.]test|", f"{MD5}|", SHA1],
+            f"hxxps://files[.]example[.]test/a,{MD5},{SHA1}": [
+                "hxxps://files[.]example[.]test/a,",
+                f"{MD5},",
+                SHA1,
+            ],
+            f"{SHA256},C:\\Temp\\a.exe,{MD5}": [f"{SHA256},", "C:\\Temp\\a.exe,", MD5],
             # One address, so it stays whole
             f"https://files.example.test/{MD5};{SHA1}": [f"https://files.example.test/{MD5};{SHA1}"],
+            f"https://files.example.test/a;jsessionid={MD5}": [f"https://files.example.test/a;jsessionid={MD5}"],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -233,6 +246,12 @@ class TestReportText(ThreadAppTest):
             f"hxxps://files[.]example[.]test/{MD5}/a.bin": f"https://files.example.test/{MD5}/a.bin",
             f"http://203.0.113.5/{MD5}": f"http://203.0.113.5/{MD5}",
             f"C:\\Temp\\{MD5}.exe": f"C:\\Temp\\{MD5}.exe",
+            f"files.example.test?id={MD5}": f"files.example.test?id={MD5}",
+            f"{MD5}[.]example[.]test": f"{MD5}.example.test",
+            f"cdn.{MD5}.example.test": f"cdn.{MD5}.example.test",
+            f"{MD5}.exe": MD5,
+            f"{MD5}/": MD5,
+            "files[.]example[.]test|": "files.example.test",
         }
         report = await self.analyse(list(cases), limit=None)
         sentences = await self.data_svc.get_report_sentences(report["uid"])
