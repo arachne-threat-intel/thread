@@ -13,7 +13,7 @@ import pandas as pd
 from htmldate import find_date
 from requests.exceptions import RequestException
 
-from threadcomponents.constants import REST_SUCCESS, TITLE, UID, URL
+from threadcomponents.constants import CUT_OFF_TAG, REST_SUCCESS, TITLE, UID, URL
 from threadcomponents.enums import ReportStatus
 from threadcomponents.helpers.date import check_input_date
 from threadcomponents.managers.ioc_manager import IoCManager
@@ -459,6 +459,7 @@ class RestService:
             await self.error_report(criteria)
             return
 
+        cut_off = bool(self.SENTENCE_LIMIT) and len(html_sentences) > self.SENTENCE_LIMIT
         html_sentences = html_sentences[: self.SENTENCE_LIMIT]
         await self.dao.insert_generate_uid(
             "report_sentence_queue_progress", {"report_uid": report_id, "sentence_count": len(html_sentences)}
@@ -504,6 +505,17 @@ class RestService:
                 "found_status": self.dao.db_false_val,
             }
             await self.dao.insert_with_backup("original_html", html_element)
+
+        # Record that the end was left out, so that readers of the report are told
+        if cut_off:
+            marker = {
+                "report_uid": report_id,
+                "text": "",
+                "tag": CUT_OFF_TAG,
+                "elem_index": len(original_html),
+                "found_status": self.dao.db_false_val,
+            }
+            await self.dao.insert_with_backup("original_html", marker)
 
         # The report is about to be moved out of the queue
         update_data = {"current_status": ReportStatus.NEEDS_REVIEW.value}

@@ -3,6 +3,7 @@ import re
 from threadcomponents.constants import REST_IGNORED, REST_SUCCESS, UID
 from threadcomponents.helpers.ip_address import check_if_public_ip
 from threadcomponents.managers.base_manager import ReportEntityManager
+from threadcomponents.service.token_svc import HASH_REGEX
 
 
 class IoCManager(ReportEntityManager):
@@ -36,6 +37,11 @@ class IoCManager(ReportEntityManager):
         text = sentence_data["text"]
         if not text:
             return REST_IGNORED
+
+        # A hash's sentence can have punctuation in it which was next to the hash, which isn't part of the indicator
+        hashes = HASH_REGEX.findall(text)
+        if len(hashes) == 1 and not any(char.isalnum() for char in text.replace(hashes[0], "")):
+            text = hashes[0]
 
         cleaned_ioc_text = self.__refang(text)
         _is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
