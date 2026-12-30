@@ -148,6 +148,30 @@ class TestWhatIsLeftOut(TestCase):
         run = "<a href='https://tools.example.org/1'>Rclone</a>, <a href='https://tools.example.org/2'>AnyDesk</a> ran."
         self.assertEqual(["Follow us", "Rclone, AnyDesk ran."], lines_of(read_middle(f"<h2>Follow us</h2>{run}")))
 
+    def test_a_heading_in_a_box_of_its_own_is_kept_when_no_links_follow(self):
+        icons = "<a href='https://social.example/b'><svg></svg></a>"
+        for heading, box in itertools.product(self.HEADINGS, ("<div>{}</div>", "<div><div>{}</div><hr></div>")):
+            boxed = box.format(f"<h2>{heading}</h2>")
+            with self.subTest(heading=heading, box=box):
+                self.assertEqual([heading, "It hides."], lines_of(read_middle(f"{boxed}<p>It hides.</p>")))
+                if heading == "Share this indicator":
+                    continue  # A box with a heading which ends like this is always kept, as it can hold indicators
+                for links in (self.LINKS, icons, "<form><input name='email'><button>Go</button></form>"):
+                    self.assertEqual(["It hides."], lines_of(read_middle(f"{boxed}{links}<p>It hides.</p>")))
+
+    def test_a_sentence_which_is_mostly_a_link_is_kept(self):
+        title = "our report on how the actor uses remote access tools to stay in the networks of its victims"
+        for address in ("/a", "https://tools.example.org/1"):
+            sentence = f"We covered this in <a href='{address}'>{title}</a>."
+            for block in (f"<p>{sentence}</p>", f"<div>{sentence}</div>", f"<div><p>{sentence}</p></div>"):
+                for heading in ("", "<h2>What's next?</h2>", "<h2>Other resources</h2>"):
+                    with self.subTest(block=block, heading=heading):
+                        lines = lines_of(read_middle(f"{heading}{block}"))
+                        self.assertEqual(f"We covered this in {title}.", lines[-1])
+                        self.assertEqual(bool(heading), len(lines) == 2)
+        # A label isn't a sentence
+        self.assertEqual([], read_middle(f"<p>Read also: <a href='/a'>{title}</a></p>"))
+
     def test_bold_and_linked_words_beside_the_article_stay_in_their_sentence(self):
         text = "".join(f"<p>{number}. {TEXT}</p>" for number in range(6))
         line = "<b>Note:</b> it used <a href='https://tools.example.org/1'>Rclone</a> twice.<br>"

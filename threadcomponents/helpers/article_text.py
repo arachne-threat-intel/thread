@@ -43,6 +43,8 @@ MIN_DUPLICATE_LENGTH = 80
 MIN_TITLE_WORDS = 5
 # How much text a box inside the article can hold and still be left out because of its tag, role or name
 MAX_LEFT_OUT_LENGTH = 500
+# A line with this much text beside its links is a sentence, and not a label such as "Read also:"
+MIN_SENTENCE_LENGTH = 15
 CELL_SEPARATOR = " | "
 # How much of an element is read to check its heading or what it starts with. Headings inside headings would otherwise
 # have the same text read over and over
@@ -251,6 +253,8 @@ class _Measures:
         self.data, self.indicators = {}, {}
         # How many links in each element name a technique or vulnerability
         self.references = {}
+        # Whether each element holds a sentence with a link in it, and not only a link or a label such as "Read also:"
+        self.linked_sentences = {}
         # Nothing inside an element which is left out is measured
         self.elements, waiting = [], [root]
         while waiting:
@@ -266,6 +270,7 @@ class _Measures:
         text = line = 0 if is_left_out else _length(element.text)
         links, link_count, score, linked_headings, data, indicators = 0, 0, 0.0, 0, False, False
         references = titles = 0
+        linked_sentences = False
         if not is_left_out:
             data = element.tag == "pre" or (element.tag == "table" and _is_data_table(element))
             # Text by text, as joining the cells of a table would run a hash into the word beside it
@@ -279,6 +284,7 @@ class _Measures:
                 linked_headings += self.linked_headings[child]
                 references += self.references[child]
                 titles += self.titles[child]
+                linked_sentences = linked_sentences or self.linked_sentences[child]
                 data = data or self.data[child]
                 indicators = indicators or self.indicators[child] or _is_indicator(child.tail)
                 line += tail
@@ -310,11 +316,14 @@ class _Measures:
                 # A heading which is a link, or is in one, is more likely to be the title of another report
                 if 0 < text < 80 and not links and INDICATOR_HEADINGS.match(_line(element)):
                     data = data or next(element.iterancestors("a"), None) is None
+            if links and line >= MIN_SENTENCE_LENGTH and element.tag not in {"li", *INLINE_TAGS}:
+                linked_sentences = True
             if element.tag not in INLINE_TAGS and line >= 25:
                 score += 1 + min(line / 100, 5)
         self.text[element], self.links[element], self.score[element] = text, links, score
         self.link_count[element], self.linked_headings[element] = link_count, linked_headings
         self.references[element], self.titles[element] = references, titles
+        self.linked_sentences[element] = linked_sentences
         self.data[element], self.indicators[element] = data and text > 0, indicators
         in_cards = 0 if is_left_out else sum(self.in_cards[child] for child in element)
         # A box which only has cards, or cards and a heading such as "More stories"
@@ -363,7 +372,7 @@ class _Measures:
             return False
         cards = self.linked_headings[element]
         return (cards >= 2 and self.plain_text(element) < min(200 * cards, 2000)) or (
-            self.titles[element] > 0 and self.link_share(element) > 0.8
+            self.titles[element] > 0 and self.link_share(element) > 0.8 and not self.linked_sentences[element]
         )
 
     def is_menu(self, element):
@@ -430,7 +439,11 @@ def _find_surroundings(root, links):
             return not has_image
         if not can_leave_out(element) or measures.references[element] or (has_image and measures.plain_text(element)):
             return False
-        is_links = measures.link_share(element) > 0.5 and measures.plain_text(element) < 200
+        is_links = (
+            measures.link_share(element) > 0.5
+            and measures.plain_text(element) < 200
+            and not measures.linked_sentences[element]
+        )
         is_form = element.tag == "form" and measures.text[element] < 200
         return (is_links or is_form) and not NUMBERED.search(_line(element))
 
@@ -454,6 +467,10 @@ def _find_surroundings(root, links):
                 return following, False
         return following + line, True
 
+    def is_link_or_form(element):
+        # The links can be icons, and a form can be only a box to type in
+        return measures.text[element] > 0 or next(element.iter("a", "form", "input", "button"), None) is not None
+
     # What was left out because of an earlier heading, and what is inside it. Headings in there aren't checked again, as a
     # page with thousands of them would take minutes
     done = set()
@@ -470,6 +487,7 @@ def _find_surroundings(root, links):
         # Leave out the box it is the first thing in, or else what follows it, as far as these are its own links
         box, parent = heading, heading.getparent()
         following, is_everything = own_content_after(box)
+        has_own_content = any(map(is_link_or_form, following))
         while is_everything and parent.tag not in ("main", "article") and can_leave_out(parent):
             if _length(parent.text) or any(
                 measures.text[before] or _length(before.tail) for before in box.itersiblings(preceding=True)
@@ -477,7 +495,9 @@ def _find_surroundings(root, links):
                 break
             box, parent = parent, parent.getparent()
             following, is_everything = own_content_after(box)
-        if box is not heading or any(measures.text[after] for after in following):
+            has_own_content = has_own_content or any(map(is_link_or_form, following))
+        # A heading on its own stays, even when it has a box to itself
+        if has_own_content:
             left_out.update([box, *following])
             done.update([box, *following])
     return left_out, doubtful
