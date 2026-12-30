@@ -143,6 +143,28 @@ class TestListedIndicators(unittest.TestCase):
                 found = [refang(get_lone_indicator(sentence) or "") for sentence in self.split(line)]
                 self.assertEqual([indicator for indicator in found if indicator], expected)
 
+    def test_json_and_xml_without_spaces(self):
+        cases = {
+            '{"c2":"http://e.test/a","dst_ip":"203.0.113.5"}': ["http://e.test/a", "203.0.113.5"],
+            f'{{"name":"C:\\T\\a.exe","sha1":"{SHA1}","md5":"{MD5}"}}': ["C:\\T\\a.exe", SHA1, MD5],
+            f'{{"urls":["http://e.test/a","http://e.test/b"],"md5":"{MD5}"}}': [
+                "http://e.test/a",
+                "http://e.test/b",
+                MD5,
+            ],
+            f'{{"{MD5}":"loader.exe"}}': [MD5, "loader.exe"],
+            f"<md5>{MD5}</md5><sha1>{SHA1}</sha1><sha256>{SHA256}</sha256>": [MD5, SHA1, SHA256],
+        }
+        for line, expected in cases.items():
+            with self.subTest(line=line):
+                found = [get_lone_indicator(sentence) for sentence in self.split(line)]
+                self.assertEqual([indicator for indicator in found if indicator], expected)
+
+    def test_punctuation_after_a_hash_is_not_suggested(self):
+        for end in (":::", "~", "@", "...", "/", '"}'):
+            with self.subTest(end=end):
+                self.assertEqual(get_lone_indicator(MD5 + end), MD5)
+
     def test_hashes_joined_by_other_characters(self):
         for mark in ("+", "&", "#", "*", "\u2014", "\u3001", "\uff0c", "\uff1b", "\u2026"):
             line = f"{MD5}{mark}{SHA1}"

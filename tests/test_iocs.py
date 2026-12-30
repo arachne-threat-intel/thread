@@ -169,13 +169,24 @@ class TestIoCs(ThreadAppTest):
             "http://::1:8080/a",
             "[ff02::fb]:53",
             "http://localhost:8080/a",
+            "fetch=http://10.0.0.5/a",
+            "url:hxxp://10.0.0[.]5/a",
+            "\u2192http://10.0.0.5/a",
+            "\u219210.0.0.5/a",
         ):
             with self.subTest(text=text):
                 await self.check_denied_ioc(text, report_id=report_id, sen_id=sen_id)
 
     async def test_deny_suggested_address_on_non_public_host(self):
         """Function to test suggesting and saving an address on a non-public host is refused."""
-        for text in ("http://10.0.0.5/a", "hxxp://10.0.0[.]5/a", "10.0.0.5/24", "http://[fd00::1]/a", "localhost"):
+        for text in (
+            "http://10.0.0.5/a",
+            "hxxp://10.0.0[.]5/a",
+            "10.0.0.5/24",
+            "http://[fd00::1]/a",
+            "localhost",
+            '{"url":"http://10.0.0.5/a"}',
+        ):
             with self.subTest(text=text):
                 await self.check_denied_ioc(None, suggest_and_save=True, dirty_text=text)
 
@@ -185,6 +196,8 @@ class TestIoCs(ThreadAppTest):
             "http://8.8.8.8/a",
             "http://[2603:1030:9:2c4::1]:443/a",
             "https://files.example.test/?ip=10.0.0.5",
+            "https://files.example.test/?url=http://10.0.0.5/a",
+            "fetch=http://8.8.8.8/a",
             "http://10.0.0.5.example.test/a",
         ):
             with self.subTest(text=text):

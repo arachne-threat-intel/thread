@@ -30,16 +30,18 @@ DEFANGED = [
 # Where a word might be cut in two. Defanged characters are matched first, so that they are never cut
 SEPARATOR_REGEX = re.compile(
     r"(?P<defanged>\[(?:\.|dot|:|://|at|@|/)\]|\((?:\.|dot|:|at|@)\))"
-    r"|(?P<list>[,;|]+)|(?P<join>[:=()\[\]<>{}]+)|(?P<slash>[/\-_]+)",
+    r"|(?P<list>[,;|]+)|(?P<join>(?:</|[:=()\[\]<>{}])+)|(?P<slash>[/\-_]+)",
     re.IGNORECASE,
 )
 
 LABELS = (
     r"(?:md5|sha-?(?:1|256|512)?|hash|ip(?:v[46])?|domain|host(?:name)?|url|uri|file(?:name|path)?|path|e-?mail|c2|ioc)"
 )
+# Any quoted name is a label too, as in JSON (such as `"dst_ip":`). It is shorter than a hash, which could be quoted
+LABEL = rf"""(?:{LABELS}|[a-z_][\w-]{{0,30}}(?=["']))["']?[:=]"""
 # A label in front of an indicator, or one which is a word of its own
-LABEL_REGEX = re.compile(rf"{LABELS}[:=](?!//)", re.IGNORECASE)
-LONE_LABEL_REGEX = re.compile(rf"\W*{LABELS}[:=]\W*", re.IGNORECASE)
+LABEL_REGEX = re.compile(rf"{LABEL}(?!//)", re.IGNORECASE)
+LONE_LABEL_REGEX = re.compile(rf"\W*{LABEL}\W*", re.IGNORECASE)
 DATE_REGEX = re.compile(r"(?:\d{4}([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2\d{4})(?:[T_]\S*)?|\d\d?:\d\d(?::\d\d)?Z?")
 
 # Punctuation which can be around an indicator without being part of it
@@ -125,8 +127,11 @@ def get_core(text):
         end -= 1
 
     text = text[:end]
-    without_joins = text.rstrip(HASH_TRAILING)
-    return without_joins if HASH_REGEX.fullmatch(without_joins) else text
+    # Nothing but letters and digits can be part of a hash, so take anything else off the end
+    bare_hash = HASH_REGEX.match(text)
+    if bare_hash and not any(char.isalnum() for char in text[bare_hash.end() :]):
+        return bare_hash.group()
+    return text
 
 
 def __next_kind(word, start):
