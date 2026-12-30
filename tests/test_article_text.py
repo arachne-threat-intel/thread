@@ -125,6 +125,37 @@ class TestWhatIsLeftOut(TestCase):
                     self.assertNotIn(heading, lines_of(read_middle(section)))
                     self.assertNotIn("Socialnet", lines_of(read_middle(section)))
 
+    def test_text_with_no_element_of_its_own_is_kept(self):
+        text = (
+            "It sent invoices.<br><br>It used <a href='https://tools.example.org/1'>Rclone</a> and <b>PsExec</b> too."
+        )
+        expected = ["It sent invoices.", "It used Rclone and PsExec too."]
+        card = "<div><a href='/a'>Ten tips for a safer holiday</a></div>"
+        for heading in ("Table of contents", "Recent news", "Other resources", "Share this article"):
+            for section in (
+                f"<h2>{heading}</h2>{text}",
+                f"<h2>{heading}</h2>{self.LINKS}{text}",
+                f"<br>{text}<h2>{heading}</h2>{self.LINKS}",
+                f"<h2>{heading}</h2><a href='https://social.example/b'>Socialnet</a><br>{text}",
+            ):
+                for box in ("{}", "<div>{}</div>", "<section><div>{}</div></section>"):
+                    with self.subTest(section=section, box=box):
+                        lines = lines_of(read_middle(box.format(section)))
+                        self.assertEqual(expected, [line for line in lines if line != heading])
+        for box in (f"<div>{text}{card}</div>", f"<div>{card}{text}</div>", f"<div><br>{text}{card}<br></div>"):
+            with self.subTest(box=box):
+                self.assertEqual(expected, lines_of(read_middle(box)))
+        run = "<a href='https://tools.example.org/1'>Rclone</a>, <a href='https://tools.example.org/2'>AnyDesk</a> ran."
+        self.assertEqual(["Follow us", "Rclone, AnyDesk ran."], lines_of(read_middle(f"<h2>Follow us</h2>{run}")))
+
+    def test_bold_and_linked_words_beside_the_article_stay_in_their_sentence(self):
+        text = "".join(f"<p>{number}. {TEXT}</p>" for number in range(6))
+        line = "<b>Note:</b> it used <a href='https://tools.example.org/1'>Rclone</a> twice.<br>"
+        for page in (f"{line}<div>{text}</div>{line}", f"<div>{line}<div>{text}</div>{line}</div><p>End.</p>"):
+            with self.subTest(page=page):
+                lines = lines_of(read_article(f"<body>{page}</body>", base_url=PAGE_URL))
+                self.assertEqual(2, lines.count("Note: it used Rclone twice."), lines)
+
     def test_a_long_part_of_the_article_is_kept_whatever_its_box_is_called(self):
         text = "".join(f"<p>{number}. {TEXT}</p>" for number in range(6))
         for box in ("aside role='complementary'", "footer", "div class='sidebar'", "section id='related'"):
@@ -517,6 +548,15 @@ class TestUntrustedPages(TestCase):
                 # This takes about half a second: the rest is room for a busy machine
                 self.assertLess(time.monotonic() - start, 10)
                 self.assertLess(sum(len(text) for _, text in blocks), 2 * size)
+
+    def test_thousands_of_linked_headings(self):
+        heading = "<h3><a href='/a'>Read next</a></h3>"
+        for name, content in {"together": heading * 20_000, "in boxes": f"<div>{heading}</div>" * 13_000}.items():
+            with self.subTest(name), mock.patch.object(article_text, "MAX_ELEMENTS", 40_000):
+                start = time.monotonic()
+                self.assertEqual([TEXT], lines_of(read_article(f"<body><p>{TEXT}</p>{content}", base_url=PAGE_URL)))
+                # About a second. It was over 20 when each heading looked at all of the ones after it
+                self.assertLess(time.monotonic() - start, 10)
 
 
 class TestMapAllHtml(TestCase):

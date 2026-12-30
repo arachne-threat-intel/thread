@@ -18,7 +18,7 @@ up for long.
 """
 
 import re
-from itertools import islice, takewhile
+from itertools import islice
 from urllib.parse import urljoin, urlparse
 
 from lxml import etree, html
@@ -120,6 +120,7 @@ REFERENCE = re.compile(
 NUMBERED = re.compile(r"\bTA?\d{4}\b|\bCVE-\d{4}-\d")
 _WORD_BREAK = re.compile(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])")
 _SPACES = re.compile(r"\s+")
+_LETTER = re.compile(r"\w")
 
 
 def read_article(page, base_url=""):
@@ -229,6 +230,11 @@ class _Links:
         return self._target(link)[0] == self.site
 
 
+def _is_loose_text(text):
+    """Whether there are words in text which sits straight in a box, or after an element, with no element of its own."""
+    return text is not None and _LETTER.search(text) is not None
+
+
 def _length(text):
     return len(" ".join(text.split())) if text else 0
 
@@ -312,8 +318,14 @@ class _Measures:
         self.data[element], self.indicators[element] = data and text > 0, indicators
         in_cards = 0 if is_left_out else sum(self.in_cards[child] for child in element)
         # A box which only has cards, or cards and a heading such as "More stories"
-        is_box_of_cards = in_cards > 0 and all(
-            child in self.cards or child.tag in HEADINGS or not self.text[child] for child in element
+        is_box_of_cards = (
+            in_cards > 0
+            and not _is_loose_text(element.text)
+            and all(
+                (child in self.cards or child.tag in HEADINGS or not self.text[child])
+                and not _is_loose_text(child.tail)
+                for child in element
+            )
         )
         if (is_box_of_cards and element.tag not in {"li", *INLINE_TAGS}) or self._looks_like_cards(element):
             self.cards.add(element)
@@ -422,7 +434,33 @@ def _find_surroundings(root, links):
         is_form = element.tag == "form" and measures.text[element] < 200
         return (is_links or is_form) and not NUMBERED.search(_line(element))
 
+    def own_content_after(box):
+        """
+        Returns the elements after a heading, or after the box it is in, which are its own content, and whether that is
+        everything after it. Text which isn't in an element ends them, with any links in the same line.
+        """
+        following, line = [], []
+        if _is_loose_text(box.tail):
+            return following, False
+        for after in box.itersiblings():
+            is_inline = after.tag in INLINE_TAGS
+            if not is_inline:
+                following += line
+                line = []
+            if not is_own_content(after):
+                return following, False
+            (line if is_inline else following).append(after)
+            if _is_loose_text(after.tail):
+                return following, False
+        return following + line, True
+
+    # What was left out because of an earlier heading, and what is inside it. Headings in there aren't checked again, as a
+    # page with thousands of them would take minutes
+    done = set()
     for heading in measures.elements:
+        if heading in done or heading.getparent() in done:
+            done.add(heading)
+            continue
         if (
             heading.tag not in HEADINGS
             or measures.text[heading] >= 80
@@ -431,15 +469,17 @@ def _find_surroundings(root, links):
             continue
         # Leave out the box it is the first thing in, or else what follows it, as far as these are its own links
         box, parent = heading, heading.getparent()
-        while parent.tag not in ("main", "article") and can_leave_out(parent) and not _length(parent.text):
-            if any(measures.text[before] for before in box.itersiblings(preceding=True)):
-                break
-            if not all(is_own_content(after) for after in box.itersiblings()):
+        following, is_everything = own_content_after(box)
+        while is_everything and parent.tag not in ("main", "article") and can_leave_out(parent):
+            if _length(parent.text) or any(
+                measures.text[before] or _length(before.tail) for before in box.itersiblings(preceding=True)
+            ):
                 break
             box, parent = parent, parent.getparent()
-        following = list(takewhile(is_own_content, box.itersiblings()))
+            following, is_everything = own_content_after(box)
         if box is not heading or any(measures.text[after] for after in following):
             left_out.update([box, *following])
+            done.update([box, *following])
     return left_out, doubtful
 
 
@@ -521,6 +561,23 @@ def _find_article(root, left_out, doubtful, links):
     return article
 
 
+def _in_loose_text(parent):
+    """
+    Returns the inline elements which are in one line with text that sits straight in a box. That text is always kept, so
+    these have to be as well: a sentence would otherwise lose its bold or linked words.
+    """
+    found, line, is_loose = set(), [], _is_loose_text(parent.text)
+    for child in parent:
+        if child.tag not in INLINE_TAGS:
+            found.update(line if is_loose else ())
+            line, is_loose = [], False
+        else:
+            line.append(child)
+        is_loose = is_loose or _is_loose_text(child.tail)
+    found.update(line if is_loose else ())
+    return found
+
+
 def _leave_out_ends(parent, article, measures, left_out):
     """Function to leave out short pieces with no heading at the start and end of the article, such as a "Reply" box."""
 
@@ -531,7 +588,8 @@ def _leave_out_ends(parent, article, measures, left_out):
 
     parts = [is_part(child) for child in parent]
     first, last = parts.index(True), len(parts) - 1 - parts[::-1].index(True)
-    left_out.update(child for index, child in enumerate(parent) if not first <= index <= last)
+    ends = {child for index, child in enumerate(parent) if not first <= index <= last}
+    left_out.update(ends - _in_loose_text(parent))
 
 
 def _leave_out_neighbours(parent, article, measures, distance, left_out):
@@ -550,10 +608,11 @@ def _leave_out_neighbours(parent, article, measures, distance, left_out):
     # A heading belongs with the text after it
     while first and children[first - 1].tag in HEADINGS:
         first -= 1
+    in_loose_text = _in_loose_text(parent)
     for index, child in enumerate(children):
         # Short pieces between two parts of the article, such as headings and images, belong to it too
         between = first <= index <= last and not (measures.text[child] > 40 and measures.is_menu(child))
-        if not (kept[index] or between):
+        if not (kept[index] or between or child in in_loose_text):
             left_out.add(child)
 
 
