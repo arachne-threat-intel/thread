@@ -1,6 +1,5 @@
+import asyncio
 import unittest
-
-from nltk.tokenize import PunktTokenizer
 
 from threadcomponents.service.token_svc import TokenService
 
@@ -11,7 +10,8 @@ class TestTokenizeSentence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.token_svc = TokenService()
-        cls.token_svc.tokenizer_sen = PunktTokenizer()
+        # Set it up as Thread does at start-up, so these tests also run on their own
+        asyncio.run(cls.token_svc.init())
 
     def assert_sentences(self, text, expected):
         sentences = self.token_svc.tokenize_sentence(text)
