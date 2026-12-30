@@ -106,6 +106,7 @@ class TestDBSQL(IsolatedAsyncioTestCase):
             "report_sentence_indicators_of_compromise",
             "report_regions",
             "report_sentence_queue_progress",
+            "report_pasted_text",
         ]
         # Check the expectations against the results
         for table in results:

@@ -4,6 +4,7 @@ from aiohttp_jinja2 import web
 
 from threadcomponents.constants import TITLE, UID, URL
 from threadcomponents.enums import ReportStatus
+from threadcomponents.helpers.pasted_text import PASTED_TEXT_NOTE
 from threadcomponents.reports.afb_exporter import AFBExporter
 
 STATUS = "current_status"
@@ -139,7 +140,9 @@ class ReportExporter:
         }
 
         dd = self.pdfmake_create_initial_dd()
-        self.pdfmake_add_base_report_data(dd, title, report_status, report_url, date_of, start_date, end_date)
+        self.pdfmake_add_base_report_data(
+            dd, title, report_status, report_url, date_of, start_date, end_date, report_data["text_pasted"]
+        )
         self.pdfmake_add_keywords_table(dd, keywords, all_regions)
         self.pdfmake_add_sentences_attack_ioc_tables(dd, sentences, indicators_of_compromise, flatten_sentences)
         self.pdfmake_add_supporting_country_info(dd, all_regions)
@@ -162,7 +165,7 @@ class ReportExporter:
         return dd
 
     @staticmethod
-    def pdfmake_add_base_report_data(dd, title, status, url, date_of, start_date, end_date):
+    def pdfmake_add_base_report_data(dd, title, status, url, date_of, start_date, end_date, text_pasted=False):
         """Adds report data to existing pdfmake-dictionary-data, dd."""
         # Document MetaData Info
         # See https://pdfmake.github.io/docs/document-definition-object/document-medatadata/
@@ -189,6 +192,9 @@ class ReportExporter:
         dd["content"].append({"text": "URL:", "style": "bold"})  # State report's source
         dd["content"].append({"text": url, "style": "url"})
         dd["content"].append({"text": "\n"})  # Blank line after URL
+        if text_pasted:
+            dd["content"].append({"text": PASTED_TEXT_NOTE, "style": "bold"})
+            dd["content"].append({"text": "\n"})
         dd["content"].append({"text": f"Article Publication Date: {date_of}", "style": "bold"})
         dd["content"].append({"text": "\n"})  # Blank line after report date
         dd["content"].append({"text": f"Techniques Start Date: {start_date}", "style": "bold"})

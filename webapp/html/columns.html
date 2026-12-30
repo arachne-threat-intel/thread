@@ -25,6 +25,14 @@
     </div>
   </div>
 {% endif %}
+{% if text_pasted %}
+  <div class="p-3 px-5">
+    <div class="alert alert-warning d-flex align-items-center" role="alert">
+      <i class="pe-3 fas fa-info-circle"></i>
+      <div>{{pasted_text_note}}</div>
+    </div>
+  </div>
+{% endif %}
 {% if completed_help_text %}
   <div class="p-3 px-5">
     <div class="alert alert-primary d-flex align-items-center" role="alert">

@@ -74,6 +74,9 @@
                         {% endif %}
                         <p>
                         <p class="card-text">{{report.title}}</p>{# Display the report title #}
+                        {% if report.text_pasted %}
+                          <p><span class="badge bg-secondary" title="{{pasted_text_note}}">Pasted text</span></p>
+                        {% endif %}
                         <a href="{{report.url}}" target="_blank" class="btn btn-sm btn-outline-secondary">Source</a>{# All reports have a source URL #}
                         {% if value.analysis_button %}{# Display analyse button if applicable #}
                           {% if report.is_expired and not is_local %}{# Disable analyse button if report has expired #}
@@ -83,6 +86,22 @@
                             <a href="{{report.link}}" class="btn btn-sm btn-outline-secondary">
                           {% endif %}
                           {{value.analysis_button}}</a>
+                        {% endif %}
+                        {% if key == 'queue' and report.error and allow_pasted_text %}{# A failed report can be given its text #}
+                          {% set add_text_id = 'addText' ~ loop.index %}
+                          <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="collapse"
+                                  data-bs-target="#{{add_text_id}}" aria-expanded="false"
+                                  aria-controls="{{add_text_id}}">Add text</button>
+                          <div class="collapse mt-2" id="{{add_text_id}}">
+                            <textarea class="form-control" rows="6" aria-label="Report text"
+                                      data-max-length="{{max_pasted_text_length}}"></textarea>
+                            <small class="d-block mb-2">
+                              Paste the page's text. It's read as plain text. Only paste text you're allowed to use: this
+                              isn't a way round a login or a paywall.
+                            </small>
+                            <button type="button" class="btn btn-sm btn-primary"
+                                    onclick="addReportText('{{report.title_quoted}}', this)">Analyse this text</button>
+                          </div>
                         {% endif %}
                       </div>
                     </div>

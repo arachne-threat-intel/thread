@@ -1,5 +1,15 @@
 # Database
 
+## Updating an existing database
+
+Thread adds the `report_pasted_text` table (the text of reports which users pasted in) when it starts, for both database engines. If your PostgreSQL user for Thread may not create tables, or has no access to this one, Thread stops with a message. Run `python main.py --build-db` as a user who can (it leaves existing tables as they are), then grant the Thread user access to the new table:
+
+```
+GRANT SELECT, INSERT, UPDATE, DELETE ON report_pasted_text TO user1;
+```
+
+Older versions of Thread ignore this table, so you can go back to one without changing the database. To remove the table after going back, run `DROP TABLE report_pasted_text;`. This deletes the pasted text and the record of which reports used it, and an older version would fetch the URL of any such report still in the queue, so let the queue finish first.
+
 ## SQLite
 
 SQLite (at time of writing) comes bundled with Python. If applicable, the source code download link can be found [here](https://sqlite.org/download.html). You can confirm installation with

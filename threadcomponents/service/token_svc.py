@@ -1,5 +1,6 @@
 import logging
 import re
+from html import escape
 
 import nltk
 from html2text import html2text
@@ -119,11 +120,15 @@ class TokenService:
 
         return sentences_split_by_ip
 
-    def tokenize_sentence(self, data, sentence_limit=None):
+    def tokenize_sentence(self, data, sentence_limit=None, plain_text=False):
         """
         :criteria: expects a dictionary of this structure:
+        :param plain_text: the data is plain text with newlines, rather than text with <br> tags. It is not read as HTML.
         """
         html_sentences = self.tokenizer_sen.tokenize(data)
+        if plain_text:
+            # __rejoin_defanged() leaves out the final sentence, so give it an empty one to leave out instead
+            html_sentences = [*html_sentences, ""]
         corrected_html_sentences = self.__correct_sentences(html_sentences)
 
         sentences = []
@@ -131,11 +136,18 @@ class TokenService:
             if sentence_limit and (len(sentences) >= sentence_limit):
                 break
             # Further split by break tags as this might misplace highlighting in the front end
-            no_breaks = [x for x in current.split("<br>") if x]
+            no_breaks = [x for x in current.split("\n" if plain_text else "<br>") if x]
             for fragment in no_breaks:
                 sentence_data = {}
-                sentence_data["html"] = fragment
-                sentence_data["text"] = html2text(fragment)
+                if plain_text:
+                    fragment = fragment.strip()
+                    if not fragment:
+                        continue
+                    sentence_data["html"] = escape(fragment)
+                    sentence_data["text"] = fragment
+                else:
+                    sentence_data["html"] = fragment
+                    sentence_data["text"] = html2text(fragment)
                 sentence_data["ml_techniques_found"] = []
                 sentence_data["reg_techniques_found"] = []
                 sentences.append(sentence_data)

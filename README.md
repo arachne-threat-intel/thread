@@ -118,6 +118,17 @@ On Thread's homepage, enter a web page URL (sorry no PDFs yet) to process it and
 
 If you see an error in the queue, this means the website did not like us trying to fetch its contents, or something on the site could not be parsed. We will periodically check for these errors and work on improvements to the submission process.
 
+### Pasting a report's text
+
+If Thread can't fetch a page, you can give it the text instead:
+
+- When submitting, paste the text into the optional **Report Text** box, with the page's title and URL.
+- For a report which has already failed, use **Add text** on its card in the queue.
+
+Thread reads the text as plain text, up to 100,000 characters, and marks the report as pasted. It sends nothing to the URL and doesn't look up its hostname, so this works with no internet connection once Thread has its language data and ATT&CK data. The article publication date isn't filled in; set it on the report. Only paste text you're allowed to use: this isn't a way round a login or a paywall.
+
+A hosted app (`run-local: False`) must provide `app.pasted_url_checker(request, url)`, an async function which raises `ValueError` for addresses that may not be submitted and makes no request. Without it, pasting text is not offered.
+
 By default, Thread only fetches public websites over `http` or `https`. URLs that point to, or redirect to, local or private network addresses are refused, including when Thread runs locally. To run Thread on an internal or airgapped network, list the internal ranges it may reach in `outbound-allowed-networks` in `threadcomponents/conf/config.yml`. Ranges can be no wider than /8 (IPv4) or /7 (IPv6). Loopback, link-local and other cloud metadata addresses, unspecified, multicast and reserved addresses stay refused.
 
 When the URL has been processed and its report is ready, a new card will appear (in the **Needs Review** column). Each card will have two buttons:

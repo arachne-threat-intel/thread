@@ -14,6 +14,7 @@ from aiohttp_session import get_session
 
 from threadcomponents.constants import APP_TZ
 from threadcomponents.enums import ReportStatus
+from threadcomponents.helpers.pasted_text import MAX_PASTED_TEXT_LENGTH, PASTED_TEXT_NOTE
 
 # The config options to load JS dependencies
 ONLINE_JS_SRC = "js-online-src"
@@ -45,6 +46,7 @@ class WebAPI:
             "static_url": self.web_svc.get_route(self.web_svc.STATIC_KEY),
             "js_src_online": js_src_config == ONLINE_JS_SRC,
             "is_local": self.is_local,
+            "pasted_text_note": PASTED_TEXT_NOTE,
         }
         self.attack_dropdown_list = []
         self.cat_dropdown_list = []
@@ -68,6 +70,8 @@ class WebAPI:
         """Function to call any required methods before the app is initialised and launched."""
         # We want nltk packs downloaded before startup; not run concurrently with startup
         await self.token_svc.init()
+        # Older databases need the pasted-text table before anything reads it
+        await self.data_svc.ensure_pasted_text_table()
         # Before the app starts up, prepare the queue of reports
         await self.rest_svc.prepare_queue()
         # We want the list of attacks, categories and keywords ready before the app starts
@@ -180,6 +184,11 @@ class WebAPI:
                 username, verified_token = await self.web_svc.get_current_arachne_user(request)
                 template_data.update(username=username)
 
+        template_data.update(
+            allow_pasted_text=self.web_svc.pasted_text_allowed(request.app),
+            max_pasted_text_length=MAX_PASTED_TEXT_LENGTH,
+        )
+
         # For each report status, get the reports for the index page
         for status in ReportStatus:
             is_complete_status = status.value == ReportStatus.COMPLETED.value
@@ -248,6 +257,7 @@ class WebAPI:
                     "set_status": lambda d: self.rest_svc.set_status(request=request, criteria=d),
                     "insert_report": lambda d: self.rest_svc.insert_report(request=request, criteria=d),
                     "insert_csv": lambda d: self.rest_svc.insert_csv(request=request, criteria=d),
+                    "add_report_text": lambda d: self.rest_svc.add_report_text(request=request, criteria=d),
                     "remove_sentence": lambda d: self.rest_svc.remove_sentence(request=request, criteria=d),
                     "delete_report": lambda d: self.rest_svc.delete_report(request=request, criteria=d),
                     "rollback_report": lambda d: self.rest_svc.rollback_report(request=request, criteria=d),
@@ -369,6 +379,7 @@ class WebAPI:
             completed_help_text=completed_info,
             private_help_text=private_info,
             completed=is_completed,
+            text_pasted=await self.data_svc.get_pasted_text(report_id) is not None,
             categories=categories,
             category_list=self.cat_dropdown_list,
             group_list=self.web_svc.keyword_dropdown_list,

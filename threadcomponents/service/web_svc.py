@@ -14,7 +14,13 @@ from bs4 import BeautifulSoup
 from lxml import etree, html
 from newspaper.article import ArticleDownloadState
 
-from threadcomponents.helpers.safe_fetch import DisallowedURLError, OutboundPolicy, check_url, safe_request
+from threadcomponents.helpers.safe_fetch import (
+    ALLOWED_SCHEMES,
+    DisallowedURLError,
+    OutboundPolicy,
+    check_url,
+    safe_request,
+)
 
 # Blocked image types
 BLOCKED_IMG_TYPES = {"gif", "apng", "webp", "avif", "mng", "flif"}
@@ -405,8 +411,15 @@ class WebService:
         # but leaving as this for now
         return req1.url == req2.url
 
-    async def verify_url(self, request, url=""):
-        """Function to check a URL can be parsed. Returns None if successful."""
+    def pasted_text_allowed(self, app):
+        """
+        Function to check whether reports can be submitted with pasted text. A hosted app has to provide
+        pasted_url_checker() so that its rules on which addresses may be submitted can be applied without a request.
+        """
+        return self.is_local or callable(getattr(app, "pasted_url_checker", None))
+
+    def _check_url_form(self, url):
+        """Function to check a submitted URL without making any request. Returns the parsed URL."""
         url_error = f"Unable to parse URL {url}"
         # Check the url can be parsed by the urllib module
         try:
@@ -424,6 +437,47 @@ class WebService:
         # Raise an error if the hostname is an IP address, unless it is in an internal range the operator allowed
         if created_ip and not self.outbound_policy.allows_internal_literal(created_ip):
             raise ValueError(f"{url_error}. URLs that use an IP address are not accepted.")
+        return parsed_url
+
+    @staticmethod
+    def urls_match_without_request(first_url, second_url):
+        """
+        Function to check if two URLs are the same without following redirects. Used for reports with pasted text,
+        whose addresses must not be requested: the scheme, letter case of the host and a final '/' are ignored.
+        """
+
+        def comparable(url):
+            parsed = urlparse(url)
+            port = None if parsed.port in (80, 443) else parsed.port
+            return parsed.hostname, port, parsed.path.rstrip("/"), parsed.query
+
+        return comparable(first_url) == comparable(second_url)
+
+    async def verify_url_without_request(self, request, url=""):
+        """
+        Function to check the source URL of a report whose text was pasted. Nothing is sent to the address and its
+        hostname is not looked up, so this also works with no internet connection. Returns None if successful.
+        """
+        parsed_url = self._check_url_form(url)
+        url_error = f"Unable to parse URL {url}"
+        try:
+            _ = parsed_url.port  # raises ValueError if the port is not a number in range
+        except ValueError:
+            raise ValueError(url_error)
+        if parsed_url.scheme.lower() not in ALLOWED_SCHEMES or parsed_url.username or parsed_url.password:
+            raise ValueError(url_error)
+        if self.is_local:
+            return
+        try:
+            await request.app.pasted_url_checker(request, url)
+        except (TypeError, AttributeError) as e:
+            logger.error(f"Misconfigured app: pasted_url_checker() error: {e}")
+            raise SystemError("Apologies, this URL could not be processed at this time, please contact us.")
+
+    async def verify_url(self, request, url=""):
+        """Function to check a URL can be parsed. Returns None if successful."""
+        self._check_url_form(url)
+        url_error = f"Unable to parse URL {url}"
         # Check the destination is allowed before anything (including url_allowed()) makes a request to it
         try:
             check_url(url, policy=self.outbound_policy)
