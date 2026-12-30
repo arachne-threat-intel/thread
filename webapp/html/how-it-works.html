@@ -5,7 +5,8 @@
   <p>
     Thread receives a website URL as input from you to create a report for you based on that URL. After your submission,
     the URLs and their corresponding titles are placed in Thread's queue. When one of these URLs is picked off the queue,
-    Thread uses an open-source library (Newspaper) to retrieve the contents of the website. Sometimes images are
+    Thread retrieves the page and reads the article in it, leaving out what is around it such as menus and related
+    posts. If it finds very little text, it tries an open-source library (Newspaper) instead. Sometimes images are
     retrieved too but Thread focuses on the text it can retrieve from a URL (which is why you may have encountered
     errors when submitting some URLs).
   </p>

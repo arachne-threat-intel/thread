@@ -1,0 +1,266 @@
+import asyncio
+import time
+from unittest import TestCase, mock
+
+import requests
+
+from tests.article_pages import HASHES, PAGES
+from threadcomponents.helpers import article_text
+from threadcomponents.helpers.article_text import CELL_SEPARATOR, HEADER, IMAGE, LIST_ITEM, PARAGRAPH, read_article
+from threadcomponents.service.token_svc import TokenService
+from threadcomponents.service.web_svc import WebService
+
+PAGE_URL = "https://blog.example.com/reports/copper-lantern"
+TEXT = "The loader waits for ten minutes and then asks its server for commands, which it runs one after another."
+
+
+def as_page(*parts):
+    """Returns a page whose article has a paragraph, then the given HTML, then another paragraph."""
+    return f"<html><body><article><p>{TEXT}</p>{''.join(parts)}<p>The end. {TEXT}</p></article></body></html>"
+
+
+def read_middle(*parts):
+    """Returns what is read from the given HTML when it is in the middle of an article."""
+    blocks = read_article(as_page(*parts), base_url=PAGE_URL)
+    assert blocks[0] == (PARAGRAPH, TEXT) and blocks[-1] == (PARAGRAPH, f"The end. {TEXT}"), blocks
+    return blocks[1:-1]
+
+
+def lines_of(blocks):
+    return [text for tag, text in blocks if tag != IMAGE]
+
+
+class TestPageLayouts(TestCase):
+    """The made-up reports in article_pages.py, each with a layout which real sites use."""
+
+    def test_all_of_the_article_is_read_in_order(self):
+        for name, (page, keep, _) in PAGES.items():
+            with self.subTest(layout=name):
+                text, position = "\n".join(lines_of(read_article(page))), 0
+                for expected in keep:
+                    self.assertIn(expected, text[position:], "missing, or out of order")
+                    position = text.index(expected, position) + len(expected)
+
+    def test_nothing_is_read_twice(self):
+        for name, (page, _, _) in PAGES.items():
+            with self.subTest(layout=name):
+                lines = lines_of(read_article(page))
+                self.assertEqual(len(lines), len(set(lines)))
+
+    def test_what_is_around_the_article_is_left_out(self):
+        for name, (page, _, leave_out) in PAGES.items():
+            with self.subTest(layout=name):
+                text = "\n".join(lines_of(read_article(page)))
+                self.assertEqual([], [unwanted for unwanted in leave_out if unwanted in text])
+
+    def test_indicators_in_a_list_are_one_to_a_line(self):
+        lines = lines_of(read_article(PAGES["sibling blocks"][0]))
+        self.assertEqual(HASHES, lines[-5:])
+        self.assertIn("198.51.100.23", lines)
+        self.assertIn("hxxp://203[.]0[.]113[.]10/gate.php", lines)
+
+    def test_a_table_row_is_one_line(self):
+        lines = lines_of(read_article(PAGES["wordpress"][0]))
+        self.assertIn(f"{HASHES[0]} | invoice.lnk | Shortcut that starts the loader.", lines)
+        self.assertIn(f"{HASHES[1]} | lantern.ps1 | LanternDrop loader.", lines)
+        self.assertIn("192.0.2[.]77 | cdn[.]example[.]com | 2031-10-02", lines)
+
+    def test_images_stay_in_place(self):
+        blocks = read_article(PAGES["sibling blocks"][0])
+        images = [text for tag, text in blocks if tag == IMAGE]
+        self.assertEqual([f"https://cdn.example.com/figure-{number}.png" for number in range(18)], images)
+        self.assertLess(blocks.index((HEADER, "Initial access")), blocks.index((IMAGE, images[1])))
+        self.assertLess(blocks.index((IMAGE, images[1])), blocks.index((HEADER, "Stage 1")))
+
+
+class TestWhatIsLeftOut(TestCase):
+    def test_headings_which_start_a_list_of_other_pages(self):
+        for heading in ("More blogs like this", "Related posts", "You may also like", "Recent Articles", "Read next"):
+            with self.subTest(heading=heading):
+                self.assertEqual([], read_middle(f"<div><h3>{heading}</h3><p>Ten tips for a safer holiday.</p></div>"))
+                following = f"<h3>{heading}</h3><p>Ten tips for a safer holiday.</p><h3>Indicators</h3>"
+                self.assertEqual([(HEADER, "Indicators")], read_middle(following))
+
+    def test_headings_which_are_part_of_a_report(self):
+        for heading in ("More on the loader", "Related malware", "Recent campaigns", "Subscribed events", "Follow-on"):
+            with self.subTest(heading=heading):
+                read = read_middle(f"<div><h3>{heading}</h3><p>It hides.</p></div>")
+                self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read)
+
+    def test_indicators_are_kept_whatever_their_box_is_called(self):
+        for box in ("div class='sidebar'", "div class='dropdown-content' hidden", "aside"):
+            with self.subTest(box=box):
+                self.assertEqual([(PARAGRAPH, HASHES[0])], read_middle(f"<{box}><p>{HASHES[0]}</p></{box.split()[0]}>"))
+
+    def test_indicators_which_link_to_another_site_are_not_a_menu(self):
+        items = "".join(f'<li><a href="https://scan.example.org/{value}">{value}</a></li>' for value in HASHES)
+        self.assertEqual([(LIST_ITEM, value) for value in HASHES], read_middle(f"<ul>{items}</ul>"))
+
+    def test_indicators_in_a_closed_panel_after_the_article(self):
+        panel = f"<div class='panel' hidden><table><tr><td>Hash</td><td>{HASHES[0]}</td></tr></table></div>"
+        page = f"<body><section><p>{TEXT}</p></section><section><h2>Indicators</h2>{panel}</section></body>"
+        self.assertEqual([TEXT, "Indicators", f"Hash | {HASHES[0]}"], lines_of(read_article(page)))
+
+    def test_a_menu_with_a_sentence_about_each_link(self):
+        items = "".join(
+            f"<li><a href='/{number}'>Service {number}</a><p>It keeps every branch office safe.</p></li>"
+            for number in range(20)
+        )
+        page = f"<body><div><ul>{items}</ul></div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div></body>"
+        self.assertEqual([TEXT, f"The end. {TEXT}"], lines_of(read_article(page)))
+
+    def test_a_page_inside_a_form_is_read(self):
+        page = as_page().replace("<article>", "<form id='main'><article>").replace("</article>", "</article></form>")
+        self.assertEqual([TEXT, f"The end. {TEXT}"], lines_of(read_article(page)))
+
+    def test_a_comment_in_a_code_sample_is_kept(self):
+        code = '<pre><code>run()<span class="comment"> # start it</span></code></pre>'
+        self.assertEqual([(PARAGRAPH, "run() # start it")], read_middle(code))
+
+
+class TestLines(TestCase):
+    def test_line_breaks_and_inline_elements(self):
+        read = read_middle("<p>One <b>bold</b>\n  word<br>Two<br/>\n<br>Three</p><div>Four<div>Five</div>Six</div>")
+        self.assertEqual(["One bold word", "Two", "Three", "Four", "Five", "Six"], lines_of(read))
+
+    def test_code_keeps_its_lines_and_placeholders(self):
+        read = read_middle("<pre>net user &lt;name&gt; /add\n\n  del &lt;b&gt;.exe</pre>")
+        self.assertEqual(["net user <name> /add", "del <b>.exe"], lines_of(read))
+
+    def test_types(self):
+        read = read_middle("<h2>Title</h2><ul><li>Item <i>one</i></li><li><p>Item two</p></li></ul>")
+        self.assertEqual([(HEADER, "Title"), (LIST_ITEM, "Item one"), (LIST_ITEM, "Item two")], read)
+
+    def test_a_second_copy_of_a_paragraph_is_left_out(self):
+        long, short = "A copy for small screens. " * 4, "cmd.exe"
+        read = read_middle(f"<p>{long}</p><p>{short}</p><p>{long}</p><p>{short}</p>")
+        self.assertEqual([long.strip(), short, short], lines_of(read))
+
+
+class TestTables(TestCase):
+    def rows(self, table):
+        return [line.split(CELL_SEPARATOR) for line in lines_of(read_middle(f"<table>{table}</table>"))]
+
+    def test_a_cell_which_spans_rows_is_repeated(self):
+        rows = self.rows(
+            "<tr><td rowspan=2>Execution</td><td>T1059</td></tr><tr><td>T1053</td></tr><tr><td>Impact</td><td>T1486</td>"
+        )
+        self.assertEqual([["Execution", "T1059"], ["Execution", "T1053"], ["Impact", "T1486"]], rows)
+
+    def test_a_list_in_a_cell_is_one_item_to_a_line(self):
+        rows = self.rows("<tr><td>Domains</td><td>a.example.com<br>b.example.com</td></tr>")
+        self.assertEqual([["Domains", "a.example.com"], ["b.example.com"]], rows)
+
+    def test_matching_lists_in_two_cells_stay_together(self):
+        rows = self.rows("<tr><td>a.exe<br>b.exe</td><td><p>Loader</p><p>Stealer</p></td></tr>")
+        self.assertEqual([["a.exe", "Loader"], ["b.exe", "Stealer"]], rows)
+
+    def test_a_table_used_for_layout(self):
+        table = "<tr><td>1<br>2</td><td><pre>first()\nsecond()</pre></td></tr>"
+        self.assertEqual([["1"], ["2"], ["first()"], ["second()"]], self.rows(table))
+
+
+class TestUntrustedPages(TestCase):
+    def test_no_markup_or_script_is_returned(self):
+        read = read_middle(
+            "<script>alert(1)</script><style>p{}</style><p onclick='alert(2)'>Text <a href='javascript:alert(3)'>link</a>"
+            "</p><img src='javascript:alert(4)'><img src='data:text/html,alert(5)' onerror='alert(6)'>"
+            "<iframe src='https://example.org'>alert(7)</iframe><svg onload='alert(8)'><text>alert(9)</text></svg>"
+        )
+        self.assertEqual([(PARAGRAPH, "Text link")], read)
+
+    def test_image_addresses(self):
+        read = read_middle(
+            "<img src='/a.png'><img src='data:image/gif;base64,AA' data-src='b.png'><img><img src='http://['>"
+            f"<img src='/a.png'><img src='/{'x' * 900}.png'>"
+        )
+        self.assertEqual(
+            [(IMAGE, "https://blog.example.com/a.png"), (IMAGE, "https://blog.example.com/reports/b.png")], read
+        )
+
+    def test_badly_formed_pages(self):
+        for page in ("", b"", " ", "\x00", "<!-- -->", "<html>", "<p", "<?xml version='1.0' encoding='x'?>", "<table>"):
+            with self.subTest(page=page):
+                self.assertEqual([], lines_of(read_article(page)))
+        self.assertEqual([TEXT], lines_of(read_article(f"<p>{TEXT}</div></table><p></b>")))
+        self.assertEqual(["\ufffd " + TEXT], lines_of(read_article("<p>\x00" + "\ufffd " + TEXT)))
+        # A lone surrogate can't be stored
+        self.assertEqual(["? " + TEXT], lines_of(read_article("<p>\ud800 " + TEXT)))
+
+    def test_pages_made_to_be_slow(self):
+        size = 2_000_000
+        spanning = f"<table>{('<tr>' + '<td rowspan=99999>' + 'y' * 90) * 40}{'<tr><td>1' * (size // 9)}</table>"
+        for name, content in {
+            "elements": "<i></i>" * (size // 7),
+            "headings": "<i></i><h3>Related posts</h3>" * (size // 29),
+            "nesting": "<div class=menu>x" * (size // 17),
+            "columns": f"<table><tr>{'<td>a' * (size // 10)}<td>{'b<br>' * (size // 10)}</table>",
+            "spanning cells": spanning,
+            "images": "<img src=/a>" * (size // 12),
+        }.items():
+            with self.subTest(name), mock.patch.object(article_text, "MAX_ELEMENTS", 20_000):
+                start = time.monotonic()
+                blocks = read_article(f"<body><p>{TEXT}</p>{content}")
+                # This takes about half a second: the rest is room for a busy machine
+                self.assertLess(time.monotonic() - start, 10)
+                self.assertLess(sum(len(text) for _, text in blocks), 2 * size)
+
+
+class TestMapAllHtml(TestCase):
+    """What the rest of Thread gets from a page."""
+
+    def map_page(self, page, **kwargs):
+        response = requests.Response()
+        response.status_code, response._content, response.url = 200, page.encode(), PAGE_URL
+        response.headers["Content-Type"] = "text/html; charset=utf-8"
+        response.encoding = "utf-8"
+        with mock.patch.object(WebService, "get_response_from_url", return_value=response) as fetch:
+            result = asyncio.run(WebService().map_all_html(PAGE_URL, **kwargs))
+        fetch.assert_called_once_with(PAGE_URL)
+        return result
+
+    def test_elements_match_the_text(self):
+        for name, (page, _, _) in PAGES.items():
+            with self.subTest(layout=name):
+                elements, article = self.map_page(page)
+                self.assertEqual(article.text.split("\n"), [e["text"] for e in elements if e["tag"] != "img"])
+
+    def test_the_report_page_shows_every_sentence_and_image_in_order(self):
+        elements, article = self.map_page(PAGES["wordpress"][0])
+        token_svc = TokenService()
+        asyncio.run(token_svc.init())
+        sentences = token_svc.tokenize_sentence(article.text.replace("\n", "<br>"))
+        for number, item in enumerate([*elements, *sentences]):
+            item.update(uid=number, found_status=0, is_ioc=False)
+        shown = asyncio.run(WebService().build_final_html(elements, sentences))
+        self.assertEqual([s["uid"] for s in sentences], [item["uid"] for item in shown if item["tag"] != "img"])
+        self.assertEqual("https://cdn.example.com/chain.png", next(i["text"] for i in shown if i["tag"] == "img"))
+        tags = {item["text"].strip(): item["tag"] for item in shown}
+        self.assertEqual("header", tags["Technical analysis"])
+        self.assertEqual("li", tags["It lists running programs."])
+
+    def test_sentence_limit(self):
+        elements, article = self.map_page(PAGES["wordpress"][0], sentence_limit=3)
+        self.assertEqual(3, sum(element["tag"] != "img" for element in elements))
+        self.assertIn(HASHES[0], article.text)
+
+    def test_animated_images_are_left_out(self):
+        elements, _ = self.map_page(as_page("<img src='/a.gif'><img src='/b.webp?w=1'><img src='/c.png'>"))
+        images = [element["text"] for element in elements if element["tag"] == "img"]
+        self.assertEqual(["https://blog.example.com/c.png"], images)
+
+    def test_newspaper_is_used_when_too_little_is_read(self):
+        page = as_page(f"<p>Second. {TEXT}</p>")
+        for result in ({"return_value": []}, {"side_effect": ValueError("made-up fault")}):
+            with self.subTest(result), mock.patch("threadcomponents.service.web_svc.read_article", **result):
+                elements, article = self.map_page(page)
+                self.assertIn(TEXT, article.text)
+                self.assertTrue(any(element["text"] == TEXT for element in elements))
+
+    def test_newspaper_is_not_given_a_very_large_page(self):
+        with mock.patch("newspaper.Article.parse") as parse:
+            self.assertEqual((None, None), self.map_page("<body>" + "<i></i>" * 300_000))
+        parse.assert_not_called()
+
+    def test_a_page_with_no_text(self):
+        self.assertEqual((None, None), self.map_page("<html><body><nav>Menu</nav></body></html>"))

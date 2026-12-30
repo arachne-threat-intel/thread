@@ -14,10 +14,15 @@ from bs4 import BeautifulSoup
 from lxml import etree, html
 from newspaper.article import ArticleDownloadState
 
+from threadcomponents.helpers.article_text import IMAGE, read_article
 from threadcomponents.helpers.safe_fetch import DisallowedURLError, OutboundPolicy, check_url, safe_request
 
 # Blocked image types
 BLOCKED_IMG_TYPES = {"gif", "apng", "webp", "avif", "mng", "flif"}
+# An article with less text than this probably wasn't read properly, so newspaper is tried as well...
+MIN_ARTICLE_LENGTH = 200
+# ...unless the page is longer than this, as newspaper can take minutes to read a very large page
+MAX_NEWSPAPER_PAGE_LENGTH = 2_000_000
 logger = logging.getLogger(__name__)
 
 
@@ -232,6 +237,11 @@ class WebService:
         )
 
     async def map_all_html(self, url_input, sentence_limit=None):
+        """
+        Function to fetch a page and read its article.
+        :return: the article's elements in page order, and a newspaper.Article whose text is all of the article's text
+            as plain text with one line for each paragraph, list item and table row. Both are None if there is no text.
+        """
         a = newspaper.Article(url_input, keep_article_html=True)
         a.config.MAX_TEXT = None
         # Don't let newspaper fetch anything itself: fetch the page through the outbound request policy and
@@ -241,12 +251,41 @@ class WebService:
         if response is None or not response.ok:
             return None, None
         # Same charset handling as newspaper's own fetch: response.text assumes Latin-1 when none is declared
-        a.download(input_html=newspaper.network.get_html(url_input, response=response))
+        page = newspaper.network.get_html(url_input, response=response)
+        a.download(input_html=page)
         if a.download_state != ArticleDownloadState.SUCCESS:
             return None, None
-        a.parse()
-        if not a.text:  # HTML may have been retrieved but if there is no text, ignore this url
+        try:
+            blocks = read_article(page, base_url=response.url or url_input)
+        except Exception as e:
+            logger.error(f"Could not read the article, trying newspaper: {e}")
+            blocks = []
+        text = "\n".join(text for tag, text in blocks if tag != IMAGE)
+        if len(text) < MIN_ARTICLE_LENGTH and len(page) <= MAX_NEWSPAPER_PAGE_LENGTH:
+            a.parse()
+            if len(a.text) > len(text):
+                return await self._map_newspaper_html(a, sentence_limit=sentence_limit)
+        if not text:  # HTML may have been retrieved but if there is no text, ignore this url
             return None, None
+        a.set_text(text)
+        return self._map_blocks(blocks, sentence_limit=sentence_limit), a
+
+    def _map_blocks(self, blocks, sentence_limit=None):
+        """Function to turn what read_article() returns into the elements of a report."""
+        results, text_count = [], 0
+        for tag, text in blocks:
+            if tag == IMAGE:
+                if not any(urlparse(text).path.lower().endswith(img_type) for img_type in BLOCKED_IMG_TYPES):
+                    results.append(self._construct_text_dict(text, IMAGE))
+                continue
+            results.append(self._construct_text_dict(text, tag))
+            text_count += 1
+            if sentence_limit and (text_count >= sentence_limit):
+                break
+        return results
+
+    async def _map_newspaper_html(self, a, sentence_limit=None):
+        """Function to map the elements of an article which newspaper has parsed."""
         results, plaintext, images, seen_images = [], [], [], []
         images = list(a.images)
         plaintext = await self._extract_text_as_list(a.text)
