@@ -55,15 +55,15 @@ class TokenService:
         if not sentences[1:]:
             return sentences
 
-        for idx, sentence in enumerate(sentences[1:]):
+        for sentence in sentences[1:]:
             if previous_sentence.endswith("[.") and sentence.startswith("]"):
                 previous_sentence += sentence
-                if idx == len(sentences) - 2:
-                    corrected_sentences.append(previous_sentence)
             else:
                 corrected_sentences.append(previous_sentence)
                 previous_sentence = sentence
 
+        # The loop is still holding the last sentence
+        corrected_sentences.append(previous_sentence)
         return corrected_sentences
 
     def __split_by_hash(self, sentences):
