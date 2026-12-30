@@ -37,6 +37,9 @@ MAX_REPEATED_CELL_LENGTH, MAX_REPEATED_TEXT = 100, 100_000
 # A paragraph this long which was already read is a second copy, such as one for small screens
 MIN_DUPLICATE_LENGTH = 80
 CELL_SEPARATOR = " | "
+# How much of an element is read to check its heading or what it starts with. Headings inside headings would otherwise
+# have the same text read over and over
+MAX_CHECKED_LENGTH = 10_000
 
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 # Elements which sit inside a line of text. Any other element starts a new line
@@ -58,10 +61,10 @@ SURROUNDING_ROLES = _names("navigation banner contentinfo complementary search d
 NAMED_TAGS = _names("div section ul ol dl header p table li")
 SURROUNDING_NAMES = re.compile(
     r"\b(?:nav|navbar|navigation|menu|submenu|megamenu|dropdown|breadcrumbs?|footer|cookies?|consent|gdpr|onetrust|"
-    r"newsletters?|subscribe|subscription|signup|share|sharing|sharedaddy|addtoany|social|socials|related|recommended|"
-    r"recommendations?|sidebar|comments?|respond|disqus|promo|promos|promotion|advert|adverts|advertisement|ads?|popup|"
-    r"modal|pagination|pager|taboola|outbrain|byline|bio|authors?|meta|credits?|teasers?|tags|banner|print|cta|skip|"
-    r"copyright|disclaimer|imprint)\b"
+    r"newsletters?|subscribe|subscription|signup|share|sharing|sharedaddy|addtoany|social(?! engineering\b)|socials|"
+    r"related|recommended|recommendations?|sidebar|comments?|respond|disqus|promo|promos|promotion|advert|adverts|"
+    r"advertisement|ads?|popup|modal|pagination|pager|taboola|outbrain|byline|bio|authors?|meta|credits?|teasers?|"
+    r"tags|banner|print|cta|skip|copyright|disclaimer|imprint)\b"
 )
 SURROUNDING_HEADINGS = re.compile(
     r"(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
@@ -94,9 +97,11 @@ INDICATOR = re.compile(
 )
 # The text of a link which is only an address, such as "198.51.100.4" or "update.example.org/a"
 ADDRESS = re.compile(r"(?:https?://)?[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:/\S*)?")
-# In a class, "has-sidebar" and "content-with-sidebar" say what is near an element and not what it is. "print:my-4" is a
-# style for paper, though "print:hidden" is put on share buttons and the like
-_NOT_A_NAME = re.compile(r"\bhas-\S+|(?<=-)with-\S+|\bprint:(?!hidden)")
+# In a class, "has-sidebar", "no-sidebar" and "content-with-sidebar" say what is near an element and not what it is.
+# "print:my-4" is a style for paper, though "print:hidden" and "no-print" are put on share buttons and the like
+_NOT_A_NAME = re.compile(r"\b(?:has|with|without)-\S+|\bno-(?!print)\S+|\bprint:(?!hidden)")
+# Notices whose ID can be the same as their heading
+NOTICE_IDS = re.compile(r"cookies? (?:notice|policy|consent|settings|preferences|banner)|newsletter\b")
 _WORD_BREAK = re.compile(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])")
 _SPACES = re.compile(r"\s+")
 
@@ -157,8 +162,14 @@ def _shorten(root):
 
 
 def _line(element):
-    """Returns the text of an element as one line."""
-    return " ".join("".join(element.itertext()).split())
+    """Returns the text of an element as one line, or the start of it if it is very long."""
+    parts, length = [], 0
+    for part in element.itertext():
+        parts.append(part[: MAX_CHECKED_LENGTH - length])
+        length += len(parts[-1])
+        if length >= MAX_CHECKED_LENGTH:
+            break
+    return " ".join("".join(parts).split())
 
 
 def _is_indicator(text):
@@ -218,6 +229,9 @@ class _Measures:
                     linked_headings = 1
             elif element.tag in HEADINGS:
                 line = 0
+                if links and all("#" in (a.get("href") or "#") for a in islice(element.iter("a"), 10)):
+                    # The heading links to itself, so that readers can copy its address
+                    links = link_count = 0
                 linked_headings = int(text > 0 and links > 0.8 * text)
                 # A heading which is a link, or is in one, is more likely to be the title of another report
                 if 0 < text < 80 and not links and INDICATOR_HEADINGS.match(_line(element)):
@@ -257,7 +271,9 @@ class _Measures:
         return (cards >= 2 and self.plain_text(element) < 400 * cards) or self.link_share(element) > most_links
 
     def links_to_other_pages(self, elements):
-        """Whether a good part of the text of some elements is links."""
+        """Whether some elements hold a heading which is a link, or a good part of their text is links."""
+        if any(self.linked_headings[element] for element in elements):
+            return True
         return sum(self.links[element] for element in elements) > 0.15 * sum(self.text[element] for element in elements)
 
     def holds_article_text(self, element, distance):
@@ -303,8 +319,11 @@ def _find_surroundings(root):
                 if next(sibling.iter(*HEADINGS), None) is not None or not can_leave_out(sibling):
                     break
                 section.append(sibling)
-        if UNSURE_HEADINGS.match(_line(heading)) and not measures.links_to_other_pages(section):
-            continue
+        if UNSURE_HEADINGS.match(_line(heading)):
+            # With cards after it which have headings of their own, look at those
+            following = heading.getnext() if section == [heading] else None
+            if not measures.links_to_other_pages(section if following is None else [following]):
+                continue
         left_out.update(section)
     return left_out
 
@@ -337,15 +356,18 @@ def _is_named_after_heading(element):
     cookie notice. One word isn't enough, as in a "Newsletter" box.
     """
     name = _words(element.get("id") or "")
-    # The heading is the first thing in the section, or in a box or two in there
+    if len(name) < 2 or NOTICE_IDS.match(" ".join(name)):
+        return False
+    # The heading is the first thing in the section, or in a box or two in there. An empty element can be before it
     first = element
     for _ in range(3):
-        first = next(iter(first), None)
+        first = next((child for child in islice(first, 5) if len(child) or child.text or child.tag in HEADINGS), None)
         if first is None or first.tag in HEADINGS:
             break
-    if len(name) < 2 or first is None or first.tag not in HEADINGS:
+    if first is None or first.tag not in HEADINGS:
         return False
-    return name == _words(_line(first))
+    # Letters only, as "The actor's tools" can become "the-actors-tools"
+    return "".join(name) == "".join(_words(_line(first)))
 
 
 def _find_article(root, left_out):
@@ -397,6 +419,7 @@ def _leave_out_neighbours(parent, article, measures, distance, left_out):
         )
         for child in children
     ]
+    _keep_indicator_sections(children, article, kept, measures)
     first, last = kept.index(True), len(kept) - 1 - kept[::-1].index(True)
     # A heading belongs with the text after it
     while first and children[first - 1].tag in HEADINGS:
@@ -406,6 +429,23 @@ def _leave_out_neighbours(parent, article, measures, distance, left_out):
         between = first <= index <= last and not (measures.text[child] > 40 and measures.is_link_list(child))
         if not (kept[index] or between):
             left_out.add(child)
+
+
+def _keep_indicator_sections(children, article, kept, measures):
+    """Function to keep what follows a heading such as "IOCs", when the heading isn't in one box with its indicators."""
+    level = None
+    for index, child in enumerate(children):
+        if child is article:
+            level = None
+        if child is article or not measures.text[child]:
+            continue
+        heading = next((heading for heading in child.iter(*HEADINGS) if measures.text.get(heading)), None)
+        if heading is not None and (level is None or heading.tag <= level):
+            is_only_heading = measures.text[child] == measures.text[heading] < 80
+            is_start = kept[index] and is_only_heading and INDICATOR_HEADINGS.match(_line(heading))
+            level = heading.tag if is_start else None
+        elif level is not None:
+            kept[index] = kept[index] or not (measures.is_menu(child) or NOTICES.match(_line(child)))
 
 
 def image_url(element, base_url):

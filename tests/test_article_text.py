@@ -120,14 +120,34 @@ class TestWhatIsLeftOut(TestCase):
                     f"<section id='{heading.lower().replace(' ', '-')}'><h2>{heading}</h2><p>It hides.</p></section>"
                 )
                 self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read_middle(section))
+        for section in (
+            "<section id='the-actors-share-discovery'><h2>The actor's share discovery</h2><p>It hides.</p></section>",
+            "<section id='share-discovery'><span id='top'></span><h2>Share discovery</h2><p>It hides.</p></section>",
+            "<div id='section-social-engineering'><h2>Social engineering</h2><p>It hides.</p></div>",
+        ):
+            with self.subTest(section=section):
+                self.assertEqual((PARAGRAPH, "It hides."), read_middle(section)[-1])
         self.assertEqual([], read_middle("<div id='newsletter'><h3>Newsletter</h3><p>One email a week.</p></div>"))
+        self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Cookie notice</h3><p>Pick one.</p></div>"))
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Your choices</h3><p>Pick one.</p></div>"))
 
+    def test_headings_which_link_to_themselves(self):
+        for address in ("#part", "https://blog.example.com/reports/copper-lantern#part"):
+            sections = "".join(
+                f"<h2><a href='{address}-{number}'>Part {number}</a></h2><p>It hides.</p>" for number in range(3)
+            )
+            expected = [line for number in range(3) for line in (f"Part {number}", "It hides.")]
+            with self.subTest(address=address):
+                self.assertEqual(expected, lines_of(read_middle(f"<div>{sections}</div>")))
+                box = f"<div><h2><a href='{address}'>IOCs</a></h2><p>198.51.100.4</p></div>"
+                page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div>{box}</div></body>"
+                self.assertEqual(["IOCs", "198.51.100.4"], lines_of(read_article(page))[2:])
+
     def test_classes_which_say_what_is_near_an_element(self):
-        for name in ("print:my-4 my-8", "has-meta-font-size", "content-with-sidebar"):
+        for name in ("print:my-4 my-8", "has-meta-font-size", "content-with-sidebar", "with-sidebar", "no-sidebar"):
             with self.subTest(name=name):
                 self.assertEqual([(PARAGRAPH, "It hides.")], read_middle(f"<div class='{name}'><p>It hides.</p></div>"))
-        for name in ("share print:my-4", "print:hidden", "has-icon sidebar"):
+        for name in ("share print:my-4", "print:hidden", "no-print", "has-icon sidebar"):
             with self.subTest(name=name):
                 self.assertEqual([], read_middle(f"<div class='{name}'><p>Tell a friend.</p></div>"))
 
@@ -138,6 +158,9 @@ class TestWhatIsLeftOut(TestCase):
                 read = read_middle(f"<h3>{heading}</h3><p>It hides.</p>")
                 self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read)
                 self.assertEqual([], read_middle(f"<div><h3>{heading}</h3>{links}</div>"))
+                card = f"<div><a href='/a'><h4>An award</h4></a><p>{'A long summary of the award. ' * 5}</p></div>"
+                self.assertEqual([], read_middle(f"<div><h3>{heading}</h3>{card}</div>"))
+                self.assertEqual([], read_middle(f"<h3>{heading}</h3><div>{card * 3}</div>"))
 
     def test_a_short_last_box_of_indicators_is_kept(self):
         for content in (f"<p>{HASHES[0]}</p>", "<p>evil[.]example[.]com</p>", "<ul><li>198.51.100.4</li></ul>"):
@@ -147,6 +170,15 @@ class TestWhatIsLeftOut(TestCase):
                 lines = lines_of(read_article(page))
                 self.assertEqual("IOCs", lines[2])
                 self.assertEqual(4, len(lines))
+
+    def test_indicators_beside_their_heading_are_kept(self):
+        lists = "<h3>Hosts</h3><p>198.51.100.4</p><p>update.example.org</p>"
+        after = "<h2>About Example</h2><p>We sell shoes.</p>"
+        for content in (f"<h2>IOCs</h2>{lists}", f"<div><h2>IOCs</h2></div><div>{lists}</div>"):
+            with self.subTest(content=content):
+                page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div>{content}{after}</div></body>"
+                expected = ["IOCs", "Hosts", "198.51.100.4", "update.example.org"]
+                self.assertEqual(expected, lines_of(read_article(page))[2:])
 
     def test_a_link_to_another_report_about_indicators_is_left_out(self):
         for card in ("<a href='/x'><h4>Old loader IOCs</h4></a>", "<h4><a href='/x'>Old loader IOCs</a></h4>"):
@@ -258,6 +290,8 @@ class TestUntrustedPages(TestCase):
             "nested menus": f"<p>{'word ' * (size // 6)}</p>{'<div class=menu>' * 240}{'abc ' * (size // 16)}",
             "headings in a small box": f"<p>{'word ' * (size // 6)}</p><div>"
             + "<div><h3>Related posts</h3></div>" * (size // 60),
+            "headings in named boxes": "<div id='share-this'><h2>" * 100 + "x y " * (size // 4),
+            "headings around a script": f"{'<div><h2>' * 100}IOCs<script>{'x y ' * (size // 4)}</script>",
             "columns": f"<table><tr>{'<td>a' * (size // 10)}<td>{'b<br>' * (size // 10)}</table>",
             "spanning cells": spanning,
             "images": "<img src=/a>" * (size // 12),
