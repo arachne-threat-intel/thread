@@ -114,7 +114,14 @@ class TestWhatIsLeftOut(TestCase):
         self.assertEqual([TEXT, f"The end. {TEXT}"], lines_of(read_article(page)))
 
     def test_sections_with_an_id_made_from_their_heading(self):
-        for heading in ("Session cookie theft", "Social engineering", "Network share discovery", "AD enumeration"):
+        for heading in (
+            "Session cookie theft",
+            "Social engineering",
+            "Network share discovery",
+            "AD enumeration",
+            "Newsletter phishing lures",
+            "Cookie settings theft",
+        ):
             with self.subTest(heading=heading):
                 section = (
                     f"<section id='{heading.lower().replace(' ', '-')}'><h2>{heading}</h2><p>It hides.</p></section>"
@@ -128,6 +135,7 @@ class TestWhatIsLeftOut(TestCase):
             with self.subTest(section=section):
                 self.assertEqual((PARAGRAPH, "It hides."), read_middle(section)[-1])
         self.assertEqual([], read_middle("<div id='newsletter'><h3>Newsletter</h3><p>One email a week.</p></div>"))
+        self.assertEqual([], read_middle("<div id='newsletter-signup'><h3>Newsletter signup</h3><p>Weekly.</p></div>"))
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Cookie notice</h3><p>Pick one.</p></div>"))
         self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Your choices</h3><p>Pick one.</p></div>"))
 
@@ -193,6 +201,44 @@ class TestWhatIsLeftOut(TestCase):
             f'<li><a href="https://scan.example.org/{number}">{v}</a></li>' for number, v in enumerate(values)
         )
         self.assertEqual([(LIST_ITEM, value) for value in values], read_middle(f"<ul>{items}</ul>"))
+
+    def test_lists_of_links_to_techniques_and_vulnerabilities_are_kept(self):
+        attack, other = "https://attack.mitre.org/techniques", "https://news.example.org"
+        for links in (
+            [("PowerShell", f"{attack}/T1059/001/"), ("Phishing", f"{attack}/T1566/")],
+            [("T1059.001: PowerShell", f"{other}/1"), ("Phishing (T1566)", f"{other}/2"), ("T1105", f"{other}/3")],
+            [("CVE-2031-10001", f"{other}/1"), ("CVE-2031-10002 (Example VPN)", f"{other}/2")],
+        ):
+            with self.subTest(links=links):
+                items = "".join(f"<li><a href='{address}'>{name}</a></li>" for name, address in links)
+                self.assertEqual([(LIST_ITEM, name) for name, _ in links], read_middle(f"<ul>{items}</ul>"))
+                box = f"<div><h2>Techniques</h2><ul>{items}</ul></div>"
+                page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div>{box}</div></body>"
+                self.assertEqual(["Techniques", *[name for name, _ in links]], lines_of(read_article(page))[2:])
+
+    def test_menus_which_mention_a_technique_or_vulnerability_are_left_out(self):
+        titles = ["CVE-2031-10001: what it means for your business", "How we found CVE-2031-10002 last year"]
+        items = "".join(f"<li><a href='/{number}'>{title}</a></li>" for number, title in enumerate(titles))
+        self.assertEqual([], read_middle(f"<ul>{items}</ul>"))
+        items = (
+            "<li><a href='/about'>About</a></li>" * 9 + "<li><a href='https://attack.mitre.org/x'>ATT&CK</a></li>" * 2
+        )
+        page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div><div><ul>{items}</ul></div></div></body>"
+        self.assertEqual([TEXT, f"The end. {TEXT}"], lines_of(read_article(page)))
+
+    def test_an_aside_is_kept_when_it_is_part_of_the_text(self):
+        findings = "<h3>Key findings</h3><p>The actor used stolen passwords.</p>"
+        expected = [(HEADER, "Key findings"), (PARAGRAPH, "The actor used stolen passwords.")]
+        self.assertEqual(expected, read_middle(f"<aside>{findings}</aside>"))
+        for aside in (
+            "<aside><h3>In the news</h3><p>We won <a href='/x'>an award</a>.</p></aside>",
+            "<aside><h3>Subscribe to our newsletter</h3><p>One email a week.</p></aside>",
+            "<aside class='newsletter'><p>One email a week.</p></aside>",
+            "<aside role='complementary'><p>One email a week.</p></aside>",
+            "<div><aside><p>We sell shoes.</p></aside></div>",
+        ):
+            with self.subTest(aside=aside):
+                self.assertEqual([], read_middle(aside))
 
     def test_a_heading_in_a_button_is_kept(self):
         read = read_middle("<h2><button>Indicators</button></h2><p>It hides.</p><button>Copy</button>")

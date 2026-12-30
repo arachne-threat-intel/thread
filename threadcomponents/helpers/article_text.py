@@ -58,7 +58,7 @@ SILENT_TAGS = _names(
 SURROUNDING_TAGS = {"nav", "footer", "aside", "dialog", "menu", "form"}
 SURROUNDING_ROLES = _names("navigation banner contentinfo complementary search dialog alertdialog menu menubar toolbar")
 # The same, going by the words in the class or ID. Only for these elements: inside a code sample, "comment" is a colour
-NAMED_TAGS = _names("div section ul ol dl header p table li")
+NAMED_TAGS = _names("div section aside ul ol dl header p table li")
 SURROUNDING_NAMES = re.compile(
     r"\b(?:nav|navbar|navigation|menu|submenu|megamenu|dropdown|breadcrumbs?|footer|cookies?|consent|gdpr|onetrust|"
     r"newsletters?|subscribe|subscription|signup|share|sharing|sharedaddy|addtoany|social(?! engineering\b)|socials|"
@@ -97,11 +97,21 @@ INDICATOR = re.compile(
 )
 # The text of a link which is only an address, such as "198.51.100.4" or "update.example.org/a"
 ADDRESS = re.compile(r"(?:https?://)?[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:/\S*)?")
+# A link which names a technique or a vulnerability: one to a page of ATT&CK or a CVE list, or with only its number and
+# perhaps its name. These are often in lists where each whole line is a link
+REFERENCE_PAGE = re.compile(
+    r"https?://(?:www\.)?(?:attack\.mitre\.org|nvd\.nist\.gov|cve\.org|cve\.mitre\.org)/\w", re.IGNORECASE
+)
+REFERENCE = re.compile(
+    r"TA?\d{4}(?:\.\d{3})?(?:\W.{0,80})?|.{0,80}\(TA?\d{4}(?:\.\d{3})?\)|CVE-\d{4}-\d{4,}(?:\s?\([^)]{0,80}\))?"
+)
 # In a class, "has-sidebar", "no-sidebar" and "content-with-sidebar" say what is near an element and not what it is.
 # "print:my-4" is a style for paper, though "print:hidden" and "no-print" are put on share buttons and the like
 _NOT_A_NAME = re.compile(r"\b(?:has|with|without)-\S+|\bno-(?!print)\S+|\bprint:(?!hidden)")
 # Notices whose ID can be the same as their heading
-NOTICE_IDS = re.compile(r"cookies? (?:notice|policy|consent|settings|preferences|banner)|newsletter\b")
+NOTICE_IDS = re.compile(
+    r"cookies? (?:notice|policy|consent|settings|preferences|banner)|(?:our )?newsletter(?: (?:sign ?up|subscription|form))?"
+)
 _WORD_BREAK = re.compile(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])")
 _SPACES = re.compile(r"\s+")
 
@@ -176,8 +186,8 @@ def _is_indicator(text):
     return text is not None and INDICATOR.search(text) is not None
 
 
-def _is_address(element, length):
-    return 0 < length < 300 and ADDRESS.fullmatch(_line(element)) is not None
+def _is_reference(link, line):
+    return REFERENCE_PAGE.match(link.get("href").strip()) is not None or REFERENCE.fullmatch(line) is not None
 
 
 def _length(text):
@@ -192,6 +202,8 @@ class _Measures:
         self.link_count, self.linked_headings, self.menus = {}, {}, {}
         # Whether each element holds a table, a code sample or a heading such as "IOCs", and a hash or defanged address
         self.data, self.indicators = {}, {}
+        # How many links in each element name a technique or vulnerability
+        self.references = {}
         # Nothing inside an element which is left out is measured
         self.elements, waiting = [], [root]
         while waiting:
@@ -206,6 +218,7 @@ class _Measures:
         # "line" is the text directly in this element, which is what makes it a paragraph
         text = line = 0 if is_left_out else _length(element.text)
         links, link_count, score, linked_headings, data, indicators = 0, 0, 0.0, 0, False, False
+        references = 0
         if not is_left_out:
             data = element.tag in ("table", "pre")
             # Text by text, as joining the cells of a table would run a hash into the word beside it
@@ -217,16 +230,21 @@ class _Measures:
                 link_count += self.link_count[child]
                 score += self.score[child]
                 linked_headings += self.linked_headings[child]
+                references += self.references[child]
                 data = data or self.data[child]
                 indicators = indicators or self.indicators[child] or _is_indicator(child.tail)
                 line += tail
                 if child.tag in INLINE_TAGS:
                     line += self.text[child] - self.links[child]
-            # A list of hashes or addresses is not a menu, even when each one links to a page about it
-            if element.tag == "a" and element.get("href") and not (indicators or _is_address(element, text)):
-                links, link_count = text, 1
-                if not linked_headings and next(element.iterdescendants(*HEADINGS), None) is not None:
-                    linked_headings = 1
+            # A list of hashes, addresses or techniques is not a menu, even when each one links to a page about it
+            if element.tag == "a" and element.get("href") and not indicators:
+                name = _line(element) if 0 < text < 300 else ""
+                if _is_reference(element, name):
+                    references = 1
+                elif not ADDRESS.fullmatch(name):
+                    links, link_count = text, 1
+                    if not linked_headings and next(element.iterdescendants(*HEADINGS), None) is not None:
+                        linked_headings = 1
             elif element.tag in HEADINGS:
                 line = 0
                 if links and all("#" in (a.get("href") or "#") for a in islice(element.iter("a"), 10)):
@@ -240,6 +258,7 @@ class _Measures:
                 score += 1 + min(line / 100, 5)
         self.text[element], self.links[element], self.score[element] = text, links, score
         self.link_count[element], self.linked_headings[element] = link_count, linked_headings
+        self.references[element] = references
         self.data[element], self.indicators[element] = data and text > 0, indicators
         if element.tag in ("ul", "ol") and self.is_menu(element):
             self.menus[element] = text
@@ -279,10 +298,12 @@ class _Measures:
     def holds_article_text(self, element, distance):
         """
         Whether an element beside the article, or beside one of the boxes around it, holds more of the article. The
-        further out it is, the more text it needs. A table, code sample, indicator or heading such as "IOCs"
-        counts at any distance: a list of indicators is often in a box of its own.
+        further out it is, the more text it needs. A table, code sample, indicator, heading such as "IOCs" or list of
+        linked techniques counts at any distance: these are often in a box of their own.
         """
-        return self.data[element] or self.indicators[element] or self.score[element] >= 1.8 * min(distance, 3)
+        if self.data[element] or self.indicators[element] or self.references[element] > 1:
+            return True
+        return self.score[element] >= 1.8 * min(distance, 3)
 
 
 def _find_surroundings(root):
@@ -297,7 +318,7 @@ def _find_surroundings(root):
         return element is not root and measures.plain_text(element) < most and not measures.indicators[element]
 
     for element in measures.elements:
-        if _is_named_as_surrounding(element) and can_leave_out(element):
+        if _is_named_as_surrounding(element, measures) and can_leave_out(element):
             left_out.add(element)
 
     for heading in measures.elements:
@@ -333,8 +354,17 @@ def _is_heading_button(element):
     return element.tag == "button" and element.getparent() is not None and element.getparent().tag in HEADINGS
 
 
-def _is_named_as_surrounding(element):
-    if element.tag in SURROUNDING_TAGS or element.get("hidden") is not None:
+def _is_box_in_text(element, measures):
+    """Whether an <aside> is a part of the text such as "Key findings": it is beside a paragraph and has no links."""
+    if element.tag != "aside" or measures.link_count[element]:
+        return False
+    return any(beside is not None and beside.tag in PART_TAGS for beside in (element.getprevious(), element.getnext()))
+
+
+def _is_named_as_surrounding(element, measures):
+    if element.tag in SURROUNDING_TAGS and not _is_box_in_text(element, measures):
+        return True
+    if element.get("hidden") is not None:
         return True
     if (element.get("role") or "").lower() in SURROUNDING_ROLES:
         return True
@@ -356,7 +386,7 @@ def _is_named_after_heading(element):
     cookie notice. One word isn't enough, as in a "Newsletter" box.
     """
     name = _words(element.get("id") or "")
-    if len(name) < 2 or NOTICE_IDS.match(" ".join(name)):
+    if len(name) < 2 or NOTICE_IDS.fullmatch(" ".join(name)):
         return False
     # The heading is the first thing in the section, or in a box or two in there. An empty element can be before it
     first = element
