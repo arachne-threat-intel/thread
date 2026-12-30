@@ -150,6 +150,46 @@ class TestIoCs(ThreadAppTest):
         """Function to test a public IP address is flagged with its port."""
         await self.check_allowed_ioc("8.8.8.8:53", suggest_and_save=True, dirty_text="8.8.8[.]8:53;")
 
+    async def test_deny_address_on_non_public_host(self):
+        """Function to test a web address, `ip:port` or `ip/size` on a non-public host cannot be flagged as an IoC."""
+        report_id, sen_id = await self.create_report_with_sentence("a sentence")
+        for text in (
+            "http://10.0.0.5/a",
+            "hxxp://10.0.0[.]5/a",
+            "hxxps[://]192.168.1[.]1[:]8443/a?b=1",
+            "http://user:pw@10.0.0.5/a",
+            "http://127.0.0.1",
+            "10.0.0.5/a/b.bin",
+            "169.254.1.1:80/",
+            "10.0.0[.]0/8",
+            "\\\\10.0.0.5\\share\\a.exe",
+            "http://[::1]/a",
+            "http://[fd00::1]:8080/a",
+            "hxxp://[fe80[:][:]1]/a",
+            "http://::1:8080/a",
+            "[ff02::fb]:53",
+            "http://localhost:8080/a",
+        ):
+            with self.subTest(text=text):
+                await self.check_denied_ioc(text, report_id=report_id, sen_id=sen_id)
+
+    async def test_deny_suggested_address_on_non_public_host(self):
+        """Function to test suggesting and saving an address on a non-public host is refused."""
+        for text in ("http://10.0.0.5/a", "hxxp://10.0.0[.]5/a", "10.0.0.5/24", "http://[fd00::1]/a", "localhost"):
+            with self.subTest(text=text):
+                await self.check_denied_ioc(None, suggest_and_save=True, dirty_text=text)
+
+    async def test_allow_address_on_public_host(self):
+        """Function to test web addresses on public hosts, and ones which only mention a private address, are flagged."""
+        for text in (
+            "http://8.8.8.8/a",
+            "http://[2603:1030:9:2c4::1]:443/a",
+            "https://files.example.test/?ip=10.0.0.5",
+            "http://10.0.0.5.example.test/a",
+        ):
+            with self.subTest(text=text):
+                await self.check_allowed_ioc(text)
+
     async def test_deny_private_ipv6(self):
         """Function to test a private IPv6 address cannot be flagged as an IoC."""
         await self.check_denied_ioc("fd00::4:120/62")
