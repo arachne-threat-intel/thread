@@ -75,39 +75,64 @@ class TestPageLayouts(TestCase):
 
 
 class TestWhatIsLeftOut(TestCase):
-    def test_headings_which_start_a_list_of_other_pages(self):
-        for heading in (
-            "More blogs like this",
-            "Related posts",
-            "You may also like",
-            "Recent Articles",
-            "Read next",
-            "More stories to read",
-            "Recent blog posts",
-            "More top stories",
-            "Follow us on social media",
-        ):
-            with self.subTest(heading=heading):
-                self.assertEqual([], read_middle(f"<div><h3>{heading}</h3><p>Ten tips for a safer holiday.</p></div>"))
-                following = f"<h3>{heading}</h3><p>Ten tips for a safer holiday.</p><h3>Indicators</h3>"
-                self.assertEqual([(HEADER, "Indicators")], read_middle(following))
+    LINKS = "<ul><li><a href='/a'>An award</a></li><li><a href='https://social.example/b'>Socialnet</a></li></ul>"
+    # Headings which can start a list of links, and some which look like them but are part of a report
+    HEADINGS = (
+        *("More blogs like this", "Related posts", "You may also like", "Recent Articles", "Read next", "What's next?"),
+        *("Recent posts to the leak site", "Recent leak site posts", "Other file reads", "More top stories", "Tags"),
+        *("Table of contents", "Share this article", "Share this indicator", "Follow us", "Follow US sanctions"),
+        *("Stay connected to the C2", "Subscribe to WMI events", "Sign up for updates", "Keep reading", "Comments"),
+        *("Leave a reply", "About the author", "More like this", "Related content"),
+    )
 
-    def test_headings_which_are_part_of_a_report(self):
-        for heading in (
-            "More on the loader",
-            "Related malware",
-            "Recent campaigns",
-            "Subscribed events",
-            "Follow-on",
-            "What's next?",
-            "Recent posts to the leak site",
-            "Recent leak site posts",
-            "Other file reads",
-            "Follow user activity",
-        ):
-            for section in (f"<div><h3>{heading}</h3><p>It hides.</p></div>", f"<h3>{heading}</h3><p>It hides.</p>"):
+    def test_only_links_are_left_out_after_a_heading(self):
+        kept = {
+            "paragraph": "<p>It hides.</p>",
+            "long paragraph": f"<p>{TEXT} {TEXT}</p>",
+            "linked paragraph": "<p>It <a href='/a'>hides</a> from the user.</p>",
+            "list": "<ul><li>One tool</li><li>Another tool</li></ul>",
+            "list with some links": "<ul><li><a href='/a'>Rclone</a> copies files to storage</li></ul>",
+            "table": "<table><tr><td><a href='/a'>Rclone</a></td><td><a href='/b'>copies</a></td></tr></table>",
+            "code": "<pre>run()</pre>",
+            "image": "<figure><img src='/a.png'><figcaption>Figure 1</figcaption></figure>",
+            "indicator": f"<p>{HASHES[0]}</p>",
+            "linked indicator": f"<p><a href='/a'>{HASHES[0]}</a></p>",
+            "technique": "<p><a href='/a'>All about T1059</a></p>",
+            "vulnerability": "<p><a href='/a'>All about CVE-2031-10001</a></p>",
+        }
+        for heading, (kind, block) in itertools.product(self.HEADINGS, kept.items()):
+            for links in ("", self.LINKS):
+                for box in ("{}", "<div>{}</div>", "<section><div>{}</div></section>"):
+                    section = box.format(f"<h2>{heading}</h2>{links}{block}<p>Later. {TEXT}</p>")
+                    for page in (
+                        f"<body><article>{section}<h2>A</h2><p>{TEXT}</p></article></body>",
+                        f"<body><article><p>{TEXT}</p>{section}<h2>A</h2><p>{TEXT}</p></article></body>",
+                        f"<body><article><h2>A</h2><p>{TEXT}</p>{section}</article></body>",
+                    ):
+                        with self.subTest(heading=heading, kind=kind, links=bool(links), page=page):
+                            blocks = read_article(page, base_url=PAGE_URL)
+                            self.assertIn((PARAGRAPH, f"Later. {TEXT}"), blocks)
+                            for expected in read_article(f"<body><p>{TEXT}</p>{block}</body>", base_url=PAGE_URL)[1:]:
+                                self.assertIn(expected, blocks)
+                            self.assertEqual(not links, (HEADER, heading) in blocks)
+                            self.assertNotIn("Socialnet", lines_of(blocks))
+
+    def test_a_heading_with_only_links_is_left_out(self):
+        form = "<form><p>One email a week.</p><input name='email'><button>Go</button></form>"
+        for heading, links in itertools.product(self.HEADINGS, (self.LINKS, f"<div>{self.LINKS}</div>", form)):
+            for section in (f"<h3>{heading}</h3>{links}<h3>Indicators</h3>", f"<div><h3>{heading}</h3>{links}</div>"):
                 with self.subTest(section=section):
-                    self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read_middle(section))
+                    self.assertNotIn(heading, lines_of(read_middle(section)))
+                    self.assertNotIn("Socialnet", lines_of(read_middle(section)))
+
+    def test_a_long_part_of_the_article_is_kept_whatever_its_box_is_called(self):
+        text = "".join(f"<p>{number}. {TEXT}</p>" for number in range(6))
+        for box in ("aside role='complementary'", "footer", "div class='sidebar'", "section id='related'"):
+            with self.subTest(box=box):
+                page = f"<body><article>{text * 4}<{box}>{text.replace('. ', ') ')}</{box.split()[0]}><p>End.</p></article></body>"
+                self.assertEqual(13, len(read_article(page)))
+        comments = f"<div class='comments'>{text.replace('. ', ') ')}</div>"
+        self.assertEqual(7, len(read_article(f"<body><article>{text * 4}{comments}<p>End.</p></article></body>")))
 
     def test_indicators_are_kept_whatever_their_box_is_called(self):
         for box in ("div class='sidebar'", "div class='dropdown-content' hidden", "aside"):
@@ -227,7 +252,7 @@ class TestWhatIsLeftOut(TestCase):
 
     def test_headings_which_could_start_either(self):
         links = "<ul><li><a href='/a'>Ten tips for a safer holiday</a></li><li><a href='/b'>An award</a></li></ul>"
-        for heading in ("More from the loader", "More on this campaign", "Recent posts by the actor"):
+        for heading in ("More from the loader", "More on this campaign", "Related malware"):
             with self.subTest(heading=heading):
                 read = read_middle(f"<h3>{heading}</h3><p>It hides.</p>")
                 self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read)
@@ -299,7 +324,7 @@ class TestWhatIsLeftOut(TestCase):
         self.assertEqual(expected, read_middle(f"<aside>{findings}</aside>"))
         for aside in (
             "<aside><h3>In the news</h3><p><a href='/x'>We have won an award again</a></p></aside>",
-            "<aside><h3>Subscribe to our newsletter</h3><p>One email a week.</p></aside>",
+            "<aside><h3>Subscribe</h3><form><p>One email a week.</p><input name='email'></form></aside>",
             "<aside class='newsletter'><p>One email a week.</p></aside>",
             "<aside role='complementary'><p>One email a week.</p></aside>",
         ):

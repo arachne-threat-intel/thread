@@ -4,7 +4,8 @@ newsletter forms, cookie notices and footers around it.
 
 It works in three steps:
 1. leave out what is certainly around an article: menus, footers and forms by their tag or role, boxes with a name such
-   as "related-posts" or "newsletter", what follows a heading such as "More posts", and cards for other pages of the site;
+   as "related-posts" or "newsletter", links under a heading such as "More posts", and cards for other pages of the site.
+   None of these can take a long piece of text with it, except comments and cookie notices;
 2. find the article. This is the element with the most paragraph text, and what is around it until that is most of the
    text on the page, as many sites split one article into several boxes. Everything else inside it is kept: a missing
    indicator or piece of advice is worse than an extra line. What is outside is only kept when it looks like more of the
@@ -17,7 +18,7 @@ up for long.
 """
 
 import re
-from itertools import islice
+from itertools import islice, takewhile
 from urllib.parse import urljoin, urlparse
 
 from lxml import etree, html
@@ -40,6 +41,8 @@ MAX_REPEATED_CELL_LENGTH, MAX_REPEATED_TEXT = 100, 100_000
 MIN_DUPLICATE_LENGTH = 80
 # A link to another page of the site with this many words is the title of that page, and not the name of a thing
 MIN_TITLE_WORDS = 5
+# How much text a box inside the article can hold and still be left out because of its tag, role or name
+MAX_LEFT_OUT_LENGTH = 500
 CELL_SEPARATOR = " | "
 # How much of an element is read to check its heading or what it starts with. Headings inside headings would otherwise
 # have the same text read over and over
@@ -69,10 +72,10 @@ NAMED_TAGS = _names("div section aside ul ol dl header p li")
 SURROUNDING_WORDS = _names(
     "ad addtoany ads advert advertisement adverts author authors banner bio breadcrumb breadcrumbs byline comment "
     "commentlist comments consent cookie cookies copyright credits cta disclaimer disqus donate donation dropdown "
-    "footer gdpr imprint likes megamenu menu meta modal nav navbar navigation newsletter newsletters onetrust "
-    "outbrain pager pagination paywall popup promo promos promote promotion rating ratings recommended related "
-    "relatedposts respond share sharedaddy sharing sidebar signup skip social socials sponsor sponsored submenu "
-    "subscribe subscription taboola tags teaser teasers"
+    "footer gdpr imprint latest likes megamenu menu meta modal nav navbar navigation newsletter newsletters "
+    "onetrust outbrain pager pagination paywall popular popup promo promos promote promotion rating ratings recent "
+    "recommended related relatedposts respond share sharedaddy sharing sidebar signup skip social socials sponsor "
+    "sponsored submenu subscribe subscription taboola tags teaser teasers trending"
 )
 LAYOUT_WORDS = _names(
     "area article articles aside bar base block blog body bottom box btn button buttons caption card cards col "
@@ -82,23 +85,19 @@ LAYOUT_WORDS = _names(
     "right row section settings sign single site small sticky stories story text title top up user view widget "
     "widgets wp wrap wrapper yarpp"
 )
+DISCUSSION_WORDS = _names("comment comments commentlist respond disqus cookie cookies consent gdpr onetrust")
 # With one of these in it, a name is for a part of a report, such as "recommended-actions" or "session-cookie-theft"
 REPORT_WORDS = _names(
     "abuse actions activity attack attacks campaign campaigns controls discovery engineering enumeration indicator "
     "indicators infrastructure ioc iocs malware mitigation mitigations remediation steps technique techniques theft ttps"
 )
+# Headings which can start a list of links that isn't part of the article. The links are all that is left out because of one
 SURROUNDING_HEADINGS = re.compile(
-    # Only these words can come between, as "Recent leak site posts" can be a part of a report
-    r"(?:(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s"
-    r"(?:(?:blog|featured|great|latest|news|popular|recent|related|top)\s){0,2}"
-    r"(?:posts?|blogs?|articles?|stories|reading|reads?)"
-    r"|(?:related|recommended|more|latest)\s(?:content|news|resources|insights|topics))"
-    r"(?:\s(?:like|you|for you|to (?:read|explore))\b.*)?|more like this"
-    r"|you (?:may|might) (?:also )?(?:like|enjoy|be interested).*"
-    r"|(?:read|up) next|share this.*|subscribe(?: (?:to|for|now|today).*)?|sign up (?:to|for|now|today).*"
-    r"|(?:join|get) (?:our|the) (?:newsletter|mailing list).*|stay (?:up to date|informed|connected|in touch).*"
-    r"|follow us\b.*|table of contents|leave a (?:reply|comment)|comments?|about the authors?|tags?"
-    r"|(?:keep|continue) reading)\W*",
+    r"(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
+    r"(?:posts?|blogs?|articles?|stories|reading|reads?|content|news|resources|insights|topics)\b"
+    r"|more like this|you (?:may|might) |(?:read|up|what's) next|(?:keep|continue) reading|share this|follow us\b"
+    r"|stay (?:up to date|informed|connected|in touch)|subscribe\b|sign up\b|table of contents|(?:comments?|tags?)\W*$"
+    r"|leave a (?:reply|comment)|about the authors?)",
     re.IGNORECASE,
 )
 INDICATOR_HEADINGS = re.compile(
@@ -118,6 +117,7 @@ REFERENCE_PAGE = re.compile(
 REFERENCE = re.compile(
     r"TA?\d{4}(?:\.\d{3})?(?:\W.{0,80})?|.{0,80}\(TA?\d{4}(?:\.\d{3})?\)|CVE-\d{4}-\d{4,}(?:\s?\([^)]{0,80}\))?"
 )
+NUMBERED = re.compile(r"\bTA?\d{4}\b|\bCVE-\d{4}-\d")
 _WORD_BREAK = re.compile(r"[^A-Za-z]+|(?<=[a-z])(?=[A-Z])")
 _SPACES = re.compile(r"\s+")
 
@@ -350,7 +350,7 @@ class _Measures:
         if element.tag in {"li", *INLINE_TAGS}:
             return False
         cards = self.linked_headings[element]
-        return (cards >= 2 and self.plain_text(element) < 200 * cards) or (
+        return (cards >= 2 and self.plain_text(element) < min(200 * cards, 2000)) or (
             self.titles[element] > 0 and self.link_share(element) > 0.8
         )
 
@@ -401,28 +401,45 @@ def _find_surroundings(root, links):
     for element in measures.elements:
         certain, possible = _is_named_as_surrounding(element)
         if (certain or possible or measures.is_cards(element)) and can_leave_out(element):
+            # A box with this much text is only left out when it is outside the article, unless it can't be part of one
+            is_short = measures.plain_text(element) < MAX_LEFT_OUT_LENGTH
+            certain = certain and (is_short or _is_discussion_or_notice(element))
             (left_out if certain or measures.is_cards(element) else doubtful).add(element)
+
+    def is_own_content(element):
+        """
+        Whether an element after a heading such as "Related posts" is a list or run of links, a form or a set of cards.
+        A heading can also be a part of the report, so nothing else is ever left out because of one.
+        """
+        if element in left_out:
+            return True
+        has_image = next(element.iter("img"), None) is not None
+        if not measures.text[element]:
+            return not has_image
+        if not can_leave_out(element) or measures.references[element] or (has_image and measures.plain_text(element)):
+            return False
+        is_links = measures.link_share(element) > 0.5 and measures.plain_text(element) < 200
+        is_form = element.tag == "form" and measures.text[element] < 200
+        return (is_links or is_form) and not NUMBERED.search(_line(element))
 
     for heading in measures.elements:
         if (
             heading.tag not in HEADINGS
             or measures.text[heading] >= 80
-            or not SURROUNDING_HEADINGS.fullmatch(_line(heading))
+            or not SURROUNDING_HEADINGS.match(_line(heading))
         ):
             continue
-        # Leave out its section: the box it is the first thing in, or else what follows it up to the next heading
+        # Leave out the box it is the first thing in, or else what follows it, as far as these are its own links
         box, parent = heading, heading.getparent()
-        while parent.tag not in ("main", "article") and can_leave_out(parent) and measures.text[parent] < 2000:
-            if _length(parent.text) or any(measures.text[before] for before in box.itersiblings(preceding=True)):
+        while parent.tag not in ("main", "article") and can_leave_out(parent) and not _length(parent.text):
+            if any(measures.text[before] for before in box.itersiblings(preceding=True)):
+                break
+            if not all(is_own_content(after) for after in box.itersiblings()):
                 break
             box, parent = parent, parent.getparent()
-        section = [box]
-        if box is heading:
-            for sibling in heading.itersiblings():
-                if next(sibling.iter(*HEADINGS), None) is not None or not can_leave_out(sibling):
-                    break
-                section.append(sibling)
-        left_out.update(section)
+        following = list(takewhile(is_own_content, box.itersiblings()))
+        if box is not heading or any(measures.text[after] for after in following):
+            left_out.update([box, *following])
     return left_out, doubtful
 
 
@@ -435,18 +452,28 @@ def _is_heading_button(element):
     return element.tag == "button" and element.getparent() is not None and element.getparent().tag in HEADINGS
 
 
+def _is_discussion_or_notice(element):
+    """Whether an element holds the comments of readers or a cookie notice, which can be long."""
+    return any(words & DISCUSSION_WORDS for words in _surrounding_names(element))
+
+
 def _is_named_as_surrounding(element):
     """Returns whether an element is certainly around an article, going by its tag, role and name, and whether it may be."""
     if element.tag in SURROUNDING_TAGS or (element.get("role") or "").lower() in SURROUNDING_ROLES:
         return True, True
     if element.tag not in NAMED_TAGS:
         return False, False
+    names = _surrounding_names(element)
+    certain = any(words <= SURROUNDING_WORDS | LAYOUT_WORDS for words in names)
+    return certain, bool(names) or element.tag == "aside"
+
+
+def _surrounding_names(element):
+    """Returns the words in each name of an element which could be for something around an article."""
     names = [_words(name) for name in [*(element.get("class") or "").split(), element.get("id") or ""]]
     # Very short words are ignored, as they are often a prefix such as "wp" or "s"
     names = [{word for word in words if len(word) > 2 or word in ("ad", "no")} for words in names]
-    names = [words for words in names if words & SURROUNDING_WORDS and not words & REPORT_WORDS]
-    certain = any(words <= SURROUNDING_WORDS | LAYOUT_WORDS for words in names)
-    return certain, bool(names) or element.tag == "aside"
+    return [words for words in names if words & SURROUNDING_WORDS and not words & REPORT_WORDS]
 
 
 def _words(text):
