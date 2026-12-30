@@ -3,8 +3,9 @@
 import asyncio
 import itertools
 import unittest
+from unittest.mock import patch
 
-from threadcomponents.helpers.indicators import get_lone_indicator
+from threadcomponents.helpers.indicators import get_kind, get_lone_indicator, split_word
 from threadcomponents.service.token_svc import TokenService
 
 # Made-up hashes of each length
@@ -134,11 +135,27 @@ class TestListedIndicators(unittest.TestCase):
             f"evil.exe:{MD5}": ["evil.exe", MD5],
             f"{MD5}-{SHA1}_{SHA256}": [MD5, SHA1, SHA256],
             "HKLM\\Software\\Run,evil.exe": ["HKLM\\Software\\Run", "evil.exe"],
+            "evil[.]test:8080 bad.test:443": ["evil.test:8080", "bad.test:443"],
+            f"evil[.]test:8080,{MD5}": ["evil.test:8080", MD5],
         }
         for line, expected in cases.items():
             with self.subTest(line=line):
                 found = [refang(get_lone_indicator(sentence) or "") for sentence in self.split(line)]
                 self.assertEqual([indicator for indicator in found if indicator], expected)
+
+    def test_hashes_joined_by_other_characters(self):
+        for mark in ("+", "&", "#", "*", "\u2014", "\u3001", "\uff0c", "\uff1b", "\u2026"):
+            line = f"{MD5}{mark}{SHA1}"
+            with self.subTest(line=line):
+                self.assertEqual([get_lone_indicator(sentence) for sentence in self.split(line)], [MD5, SHA1])
+        self.assertEqual(self.split(f"sha256-{SHA256}"), ["sha256-", SHA256])
+        self.assertEqual(self.split(f"\u691c\u4f53{MD5}\u3067\u3059"), ["\u691c\u4f53", MD5, "\u3067\u3059"])
+
+    def test_long_lists_are_quick(self):
+        """The time for each item of a list doesn't depend on how many follow it."""
+        with patch("threadcomponents.helpers.indicators.get_kind", wraps=get_kind) as kinds:
+            split_word("a.b," * 1000)
+        self.assertLess(kinds.call_count, 5000)
 
     def test_one_indicator_stays_whole(self):
         for text in (

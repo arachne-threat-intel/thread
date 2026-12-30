@@ -139,6 +139,17 @@ class TestIoCs(ThreadAppTest):
         """Function to test a multicast IPv6 address cannot be flagged as an IoC."""
         await self.check_denied_ioc("ff02::fb")
 
+    async def test_deny_private_ip_with_port(self):
+        """Function to test a private IP address cannot be flagged as an IoC because it has a port."""
+        for text in ("10.16.5.5:8080", "10.16.5[.]5:8080", "127.0.0.1:53"):
+            with self.subTest(text=text):
+                await self.check_denied_ioc(None, suggest_and_save=True, dirty_text=text)
+        await self.check_denied_ioc("[fe80::1]:443")
+
+    async def test_allow_public_ip_with_port(self):
+        """Function to test a public IP address is flagged with its port."""
+        await self.check_allowed_ioc("8.8.8.8:53", suggest_and_save=True, dirty_text="8.8.8[.]8:53;")
+
     async def test_deny_private_ipv6(self):
         """Function to test a private IPv6 address cannot be flagged as an IoC."""
         await self.check_denied_ioc("fd00::4:120/62")

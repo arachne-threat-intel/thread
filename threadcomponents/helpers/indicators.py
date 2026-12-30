@@ -4,6 +4,7 @@ What counts as one indicator of compromise, and what separates two.
 One indicator is a hash, IP address, domain or file name, email address, web address or file path (defanged or not),
 with any label (such as `md5:`) and punctuation attached to it. A `,`, `;` or `|` separates two indicators; `:`, `=`
 and brackets also do after anything which isn't a web address or file path; `/`, `-` and `_` only do between hashes.
+A hash joined to other text by anything else is separated from it, unless it is in one of the other types.
 """
 
 import ipaddress
@@ -44,7 +45,9 @@ DATE_REGEX = re.compile(r"(?:\d{4}([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2\d{4})(
 # Punctuation which can be around an indicator without being part of it
 QUOTES = "\"'`\u2018\u2019\u201c\u201d"
 LEADING = QUOTES + "<([{,;|=*!?>)]}\u2022\u2023\u25e6\u2043\u2013\u2014-"
-TRAILING = QUOTES + ".,;:|=*!?<([{>)]}\u2013\u2014"
+TRAILING = QUOTES + ".,;:|=*!?<([{>)]}\u2013\u2014\u3001\u3002\uff0c\uff1a\uff1b"
+# Punctuation which is only taken off the end of a hash, as other indicators could end with it
+HASH_TRAILING = "/\\-_+&#\u2026"
 BRACKETS = {")": "(", "]": "[", "}": "{", ">": "<"}
 
 # Marks text as part of a web address or file path
@@ -62,7 +65,7 @@ KINDS = [
         ("url", r"[a-z][a-z\d+.-]*://\S+"),
         ("path", r"(?:[a-z]:\\|\\\\|%\w+%\\|hk[a-z_]+\\|~?/[\w.$-]+/).*"),
         ("email", rf"[\w.+-]+@{HOST}"),
-        ("host", HOST),
+        ("host", rf"{HOST}(?::\d{{1,5}})?"),
         ("url", rf"{HOST}(?::\d+)?[/?#]\S*"),
     )
 ]
@@ -84,7 +87,7 @@ def get_kind(text):
     """The type of indicator which the text is, or None."""
     for regex, real in DEFANGED:
         text = regex.sub(real, text)
-    if HASH_REGEX.fullmatch(text.rstrip("/\\-_")):
+    if HASH_REGEX.fullmatch(text.rstrip(HASH_TRAILING)):
         return "hash"
     if __is_ip(text):
         return "ip"
@@ -122,7 +125,7 @@ def get_core(text):
         end -= 1
 
     text = text[:end]
-    without_joins = text.rstrip("/\\-_")
+    without_joins = text.rstrip(HASH_TRAILING)
     return without_joins if HASH_REGEX.fullmatch(without_joins) else text
 
 
@@ -132,18 +135,19 @@ def __next_kind(word, start):
     unquoted = text.lstrip(LEADING)
     label = LABEL_REGEX.match(unquoted)
     skip = len(text) - len(unquoted) + label.end() if label else 0
-    ends = []
+    checked = 0
     for match in SEPARATOR_REGEX.finditer(text):
-        if not match["defanged"] and match.start() > skip:
-            ends.append(match.start())
-            # An indicator is recognised long before this many separators
-            if len(ends) == 32:
-                break
-    for end in [*ends, len(text)]:
-        kind = get_kind(get_core(text[:end]))
+        if match["defanged"] or match.start() <= skip:
+            continue
+        core = get_core(text[: match.start()])
+        kind = get_kind(core)
         if kind:
             return kind
-    return None
+        checked += 1
+        # An indicator is recognised before the next item of a list, and long before this many separators
+        if (match["list"] and core) or checked == 32:
+            return None
+    return get_kind(get_core(text))
 
 
 def split_word(word):

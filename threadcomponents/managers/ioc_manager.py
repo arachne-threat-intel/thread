@@ -2,7 +2,7 @@ import re
 
 from threadcomponents.constants import REST_IGNORED, REST_SUCCESS, UID
 from threadcomponents.helpers.indicators import get_lone_indicator
-from threadcomponents.helpers.ip_address import check_if_public_ip
+from threadcomponents.helpers.ip_address import check_if_public_ip, without_port
 from threadcomponents.managers.base_manager import ReportEntityManager
 
 
@@ -66,7 +66,7 @@ class IoCManager(ReportEntityManager):
         if (adding and existing) or (not text):  # prevent duplicates
             return default_error
         # Don't automatically clean IoC for the user
-        is_public_ip, _cleaned_ip = check_if_public_ip(text, clean=False)
+        is_public_ip, _cleaned_ip = check_if_public_ip(without_port(text), clean=False)
 
         if is_public_ip is False:  # avoid `if not` because None means not an IP address
             error_msg = (

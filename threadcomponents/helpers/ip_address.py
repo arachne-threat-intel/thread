@@ -44,3 +44,9 @@ def check_if_public_ip(ip_address, clean=False):
         # Don't return cleaned-changes as it is not applicable
         return None, ip_address
     return (not (address_obj.is_link_local or address_obj.is_multicast or address_obj.is_private)), cleaned_ip
+
+
+def without_port(text):
+    """Function to return an IP address without its port, if the text is an IP address with one; else, the text."""
+    match = re.fullmatch(r"(\d+(?:\.\d+){3}):\d{1,5}|\[([a-fA-F\d:.]+)\]:\d{1,5}", text)
+    return (match[1] or match[2]) if match else text

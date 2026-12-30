@@ -7,6 +7,7 @@ from nltk.stem import SnowballStemmer
 from nltk.tokenize import PunktTokenizer
 
 from threadcomponents.helpers.indicators import (
+    ADDRESS_REGEX,
     HASH_REGEX,
     LONE_LABEL_REGEX,
     get_core,
@@ -104,7 +105,11 @@ class TokenService:
             # An IP address joined to something with a slash can't safely be told apart from a web address or file path,
             # so it isn't cut out of the text around it
             whole = kind == "ip" or (addresses and (kind or re.search(r"[/\\]", text)))
-            if HASH_REGEX.search(text) or whole or (row and kind):
+            hashes = [match.span() for match in HASH_REGEX.finditer(text)]
+            if hashes and not kind and not ADDRESS_REGEX.search(text):
+                # Joined to other text by something which isn't a separator, such as a dash or a full-width comma
+                cuts.update(start + position for span in hashes + addresses for position in span)
+            elif hashes or whole or (row and kind):
                 cuts.update((start, end))
             else:
                 cuts.update(start + position for span in addresses for position in span)
