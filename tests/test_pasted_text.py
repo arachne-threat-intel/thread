@@ -304,5 +304,17 @@ class TestPastedText(ThreadAppTest):
         with refused, self.assertRaisesRegex(RuntimeError, "build-db"):
             await self.data_svc.ensure_pasted_text_table()
 
+    async def test_start_up_does_not_create_a_table_which_is_already_there(self):
+        with patch.object(self.db, "run_sql_list", AsyncMock(return_value=False)) as create:
+            await self.data_svc.ensure_pasted_text_table()
+        create.assert_not_called()
+
+    async def test_start_up_stops_if_the_table_cannot_be_read(self):
+        # On PostgreSQL, creating a table which exists succeeds even if this user has no access to it
+        created = patch.object(self.db, "run_sql_list", AsyncMock(return_value=True))
+        no_access = patch.object(self.db, "raw_select", AsyncMock(return_value=None))
+        with created, no_access, self.assertRaisesRegex(RuntimeError, "grant"):
+            await self.data_svc.ensure_pasted_text_table()
+
     def test_cleaning_keeps_text_and_removes_what_cannot_be_stored(self):
         self.assertEqual("a\nb\n\tc <b>", clean_pasted_text("  a\x00\r\nb\u2028\tc\x07 <b>\ud800 \n"))

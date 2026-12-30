@@ -2,7 +2,7 @@
 
 ## Updating an existing database
 
-Thread adds the `report_pasted_text` table (the text of reports which users pasted in) when it starts, for both database engines. If your PostgreSQL user for Thread may not create tables, Thread stops with a message. Run `python main.py --build-db` as a user who can (it leaves existing tables as they are), then grant the Thread user access to the new table:
+Thread adds the `report_pasted_text` table (the text of reports which users pasted in) when it starts, for both database engines. If your PostgreSQL user for Thread may not create tables, or has no access to this one, Thread stops with a message. Run `python main.py --build-db` as a user who can (it leaves existing tables as they are), then grant the Thread user access to the new table:
 
 ```
 GRANT SELECT, INSERT, UPDATE, DELETE ON report_pasted_text TO user1;

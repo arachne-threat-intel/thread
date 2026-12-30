@@ -114,16 +114,21 @@ class DataService:
         async with await anyio.open_file(schema_file) as schema_opened:
             schema = await schema_opened.read()
 
-        start, end = find_create_statement_in_schema(schema, table, find_closing_bracket=True)
-        if await self.dao.run_sql_list(sql_list=[(schema[start : end + len(CREATE_END)],)]):
-            return
+        async def can_read_table():
+            with suppress(Exception):
+                return await self.dao.raw_select(f"SELECT report_uid FROM {table} LIMIT 1") is not None
+            return False
 
-        # A database user who may not create tables is fine if the table has already been added for them
-        with suppress(Exception):
-            if await self.dao.raw_select(f"SELECT report_uid FROM {table} LIMIT 1") is not None:
-                return
+        # Check before creating it: a database user who may not create tables is fine if it was added for them
+        if await can_read_table():
+            return
+        start, end = find_create_statement_in_schema(schema, table, find_closing_bracket=True)
+        await self.dao.run_sql_list(sql_list=[(schema[start : end + len(CREATE_END)],)])
+        # Check again: the statement also succeeds if the table exists but this user was not given access to it
+        if await can_read_table():
+            return
         raise RuntimeError(
-            f"Thread needs the database table `{table}` and could not create it. Create it with "
+            f"Thread needs the database table `{table}` and could not create or read it. If it is missing, create it with "
             "`python main.py --build-db` (or run its CREATE TABLE statement from threadcomponents/conf/schema.sql), "
             "then grant Thread's database user SELECT, INSERT, UPDATE and DELETE on it."
         )
