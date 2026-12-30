@@ -3,7 +3,7 @@ import re
 from threadcomponents.constants import REST_IGNORED, REST_SUCCESS, UID
 from threadcomponents.helpers.ip_address import check_if_public_ip
 from threadcomponents.managers.base_manager import ReportEntityManager
-from threadcomponents.service.token_svc import HASH_REGEX
+from threadcomponents.service.token_svc import ADDRESS_CHARS, HASH_REGEX, IPV6_REGEX
 
 
 class IoCManager(ReportEntityManager):
@@ -38,10 +38,9 @@ class IoCManager(ReportEntityManager):
         if not text:
             return REST_IGNORED
 
-        # A hash keeps what is attached to it in the report (such as `md5=`), so suggest the hash by itself
-        hashes = HASH_REGEX.findall(text)
-        if len(hashes) == 1 and sum(any(char.isalnum() for char in word) for word in text.split()) == 1:
-            return hashes[0]
+        indicator = self.__get_lone_indicator(text)
+        if indicator:
+            return indicator
 
         cleaned_ioc_text = self.__refang(text)
         _is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
@@ -90,6 +89,25 @@ class IoCManager(ReportEntityManager):
             success.update({"info": "The selected sentence has been flagged as an IoC.", "alert_user": 1})
 
         return success
+
+    @staticmethod
+    def __get_lone_indicator(text):
+        """
+        Function to return the hash or IPv6 address which a sentence consists of, without what is attached to it in the
+        report (such as `md5=` or a `;`). Returns None if there is more to the sentence, such as the rest of a URL.
+        """
+        if any(char in text for char in ADDRESS_CHARS):
+            return None
+
+        hashes = HASH_REGEX.findall(text)
+        if len(hashes) == 1 and sum(any(char.isalnum() for char in word) for word in text.split()) == 1:
+            return hashes[0]
+
+        ipv6 = IPV6_REGEX.search(text)
+        if ipv6 and not any(char.isalnum() for char in text[: ipv6.start(1)] + text[ipv6.end(1) :]):
+            return ipv6.group(1)
+
+        return None
 
     def __refang(self, ioc_text):
         """Function to remove artifacts from common defangs."""

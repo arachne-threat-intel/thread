@@ -65,6 +65,21 @@ class TestSentenceText(unittest.TestCase):
                 self.assertEqual(sentences, expected)
                 self.assert_nothing_lost(text, sentences)
 
+    def test_hashes_listed_without_spaces_are_separated(self):
+        cases = {
+            f"Files {MD5},{SHA1},{SHA256},a.exe here": ["Files", f"{MD5},", f"{SHA1},", f"{SHA256},a.exe", "here"],
+            f"{MD5}:{SHA256}": [f"{MD5}:", SHA256],
+            f"md5={MD5};sha1={SHA1};": [f"md5={MD5};", f"sha1={SHA1};"],
+            f"a.exe,{MD5},b.exe,{SHA1}": [f"a.exe,{MD5},", f"b.exe,{SHA1}"],
+            # One address, so it stays whole
+            f"https://files.example.test/{MD5};{SHA1}": [f"https://files.example.test/{MD5};{SHA1}"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                sentences = self.split(text)
+                self.assertEqual(sentences, expected)
+                self.assert_nothing_lost(text, sentences)
+
     def test_hash_in_a_web_address_does_not_cut_it(self):
         url = f"https://files.example.test/{SHA256}/loader.bin"
         self.assertIn(url, self.split(f"It fetched {url} next."))
@@ -100,7 +115,7 @@ class TestSentenceText(unittest.TestCase):
 
     def test_long_block_is_split_at_ends_of_sentences(self):
         # No space after each full stop means the sentence tokenizer sees one sentence
-        block = "<br>".join(["The actor ran the tool; then left.) " * 40])
+        block = "The actor ran the tool; then left.) " * 40
         sentences = self.assert_split_whole(block)
         self.assertTrue(all(sentence.endswith((".)", "left.")) for sentence in sentences), sentences)
 
@@ -209,12 +224,24 @@ class TestReportText(ThreadAppTest):
         self.assertEqual(techniques[0]["comment"], command)
         self.assertIn(command + "\n\n", await self.pdf_content(report))
 
-    async def test_suggested_indicator_is_the_hash_by_itself(self):
-        report = await self.analyse([f"md5={MD5};"])
-        sentence = (await self.data_svc.get_report_sentences(report["uid"]))[0]
-        data = {"index": "suggest_indicator_of_compromise", "sentence_id": sentence["uid"]}
-        response = await self.rest_svc.suggest_ioc(None, criteria=data)
-        self.assertEqual(response, MD5)
+    async def test_suggested_indicator(self):
+        """An indicator is suggested by itself, but an address with a hash in it is suggested whole."""
+        cases = {
+            f"md5={MD5};": MD5,
+            f"({SHA256}).": SHA256,
+            "2001:db8::1;": "2001:db8::1",
+            f"hxxps://files[.]example[.]test/{MD5}/a.bin": f"https://files.example.test/{MD5}/a.bin",
+            f"http://203.0.113.5/{MD5}": f"http://203.0.113.5/{MD5}",
+            f"C:\\Temp\\{MD5}.exe": f"C:\\Temp\\{MD5}.exe",
+        }
+        report = await self.analyse(list(cases), limit=None)
+        sentences = await self.data_svc.get_report_sentences(report["uid"])
+        self.assertEqual([sentence["text"] for sentence in sentences], list(cases))
+        for sentence in sentences:
+            with self.subTest(sentence=sentence["text"]):
+                data = {"index": "suggest_indicator_of_compromise", "sentence_id": sentence["uid"]}
+                response = await self.rest_svc.suggest_ioc(None, criteria=data)
+                self.assertEqual(response, cases[sentence["text"]])
 
     async def test_sentence_saved_before_is_shown_as_it_was(self):
         """Reports analysed before now are not rewritten."""

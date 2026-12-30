@@ -1,5 +1,6 @@
 import logging
 import re
+from itertools import pairwise
 
 import nltk
 from nltk.corpus import stopwords
@@ -30,6 +31,10 @@ IPV4_REGEX = re.compile(
     re.VERBOSE,
 )
 IPV6_REGEX = re.compile(r"\b((?:[a-f0-9]{1,4}:|:){2,7}(?:[a-f0-9]{1,4}|:))\b", re.IGNORECASE | re.VERBOSE)
+# Text joined to a hash with one of these is part of a web address, file path or email address
+ADDRESS_CHARS = "/\\@"
+# Where to separate hashes which are listed with no spaces between them
+HASH_SEPARATOR_REGEX = re.compile(r"[,;|:]")
 # The longest sentence which is saved whole: rest_svc cuts anything longer when saving it. A sentence's HTML is the same
 # string, and so is within its own, larger, limit
 MAX_TEXT_LENGTH = 799
@@ -73,17 +78,31 @@ class TokenService:
     def __split_by_indicator(line):
         """
         Split a line so that hashes and IP addresses are in sentences of their own. No text is removed.
-        A hash keeps whatever is attached to it, such as `md5=` or a `;`, so that nothing is cut apart.
+        A hash keeps whatever is attached to it, such as `md5=` or a `;`. Hashes listed with no spaces between them are
+        separated, unless they are in a web address or file path.
         """
-        spans = [match.span() for match in re.finditer(r"\S+", line) if HASH_REGEX.search(match.group())]
+        cuts = {len(line)}
+        taken = bytearray(len(line))  # marks the characters which are already in an indicator
+        for word in re.finditer(r"\S+", line):
+            hashes = list(HASH_REGEX.finditer(line, *word.span()))
+            if not hashes:
+                continue
+            cuts.update(word.span())
+            taken[word.start() : word.end()] = b"\x01" * len(word.group())
+            if not any(char in word.group() for char in ADDRESS_CHARS):
+                for current, following in pairwise(hashes):
+                    separator = HASH_SEPARATOR_REGEX.search(line, current.end(), following.start())
+                    if separator:
+                        cuts.add(separator.end())
         for regex in (IPV4_REGEX, IPV6_REGEX):
             for match in regex.finditer(line):
                 start, end = match.span(1)
-                if not any(start < other_end and other_start < end for other_start, other_end in spans):
-                    spans.append((start, end))
+                if not any(taken[start:end]):
+                    cuts.update((start, end))
+                    taken[start:end] = b"\x01" * (end - start)
 
         parts, part_start = [], 0
-        for end in sorted({position for span in spans for position in span} | {len(line)}):
+        for end in sorted(cuts):
             if any(char.isalnum() for char in line[part_start:end]):
                 parts.append([part_start, end])
                 part_start = end
@@ -111,7 +130,9 @@ class TokenService:
             if cut is None:
                 spaces = [match.end() for match in BREAK_REGEXES[-1].finditer(text[: end + 1])]
                 # With no spaces at all, cut at the limit, but before a hash rather than through it
-                split_hash = [m.start() for m in HASH_REGEX.finditer(text) if 0 < m.start() < end < m.end()]
+                # (only look as far as a hash across the limit could reach, as the text can be very long)
+                nearby = text[: end + 129]
+                split_hash = [m.start() for m in HASH_REGEX.finditer(nearby) if 0 < m.start() < end < m.end()]
                 cut = spaces[-1] if spaces else min(split_hash, default=end)
             parts.append(text[:cut].strip())
             text = text[cut:].strip()
