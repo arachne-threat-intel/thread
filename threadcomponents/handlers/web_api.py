@@ -12,7 +12,7 @@ from aiohttp_jinja2 import template, web
 from aiohttp_security import authorized_userid
 from aiohttp_session import get_session
 
-from threadcomponents.constants import APP_TZ
+from threadcomponents.constants import APP_TZ, CUT_OFF_NOTE
 from threadcomponents.enums import ReportStatus
 
 # The config options to load JS dependencies
@@ -360,6 +360,7 @@ class WebAPI:
             final_html=final_html,
             sentences=sentences,
             sentence_limit_helptext=sen_limit_help,
+            cut_off_note=CUT_OFF_NOTE if await self.data_svc.is_report_cut_off(report_id) else None,
             attack_uids=self.attack_dropdown_list,
             original_html=original_html,
             pdf_link=pdf_link,
