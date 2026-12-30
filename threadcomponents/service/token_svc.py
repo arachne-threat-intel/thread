@@ -1,19 +1,23 @@
 import logging
 import re
-from itertools import pairwise
 
 import nltk
 from nltk.corpus import stopwords
 from nltk.stem import SnowballStemmer
 from nltk.tokenize import PunktTokenizer
 
+from threadcomponents.helpers.indicators import (
+    HASH_REGEX,
+    LONE_LABEL_REGEX,
+    get_core,
+    get_kind,
+    is_row,
+    split_word,
+)
+
 # Abbreviated words for sentence-splitting
 ABBREVIATIONS = {"dr", "vs", "mr", "mrs", "ms", "prof", "inc", "fig", "e.g", "i.e", "u.s"}
 
-# Regular expression of MD5, SHA-1, SHA-256 and SHA-512 hashes, for indicators of compromise
-HASH_REGEX = re.compile(
-    r"(?<![a-fA-F\d])(?:[a-fA-F\d]{128}|[a-fA-F\d]{64}|[a-fA-F\d]{40}|[a-fA-F\d]{32})(?![a-fA-F\d])"
-)
 IPV4_REGEX = re.compile(
     r"""
         (?:^|
@@ -31,10 +35,6 @@ IPV4_REGEX = re.compile(
     re.VERBOSE,
 )
 IPV6_REGEX = re.compile(r"\b((?:[a-f0-9]{1,4}:|:){2,7}(?:[a-f0-9]{1,4}|:))\b", re.IGNORECASE | re.VERBOSE)
-# Text joined to a hash with one of these is part of a web address, file path or email address
-ADDRESS_REGEX = re.compile(r"[/\\@]|\?\w")
-# The items of a list which has no spaces, each with the separators after it
-LIST_ITEM_REGEX = re.compile(r"[^,;|]*(?:[,;|]+|$)")
 # The longest sentence which is saved whole: rest_svc cuts anything longer when saving it. A sentence's HTML is the same
 # string, and so is within its own, larger, limit
 MAX_TEXT_LENGTH = 799
@@ -75,70 +75,44 @@ class TokenService:
         return corrected_sentences
 
     @staticmethod
-    def __split_list(word):
+    def __split_by_indicator(line):
         """
-        Split a word (text with no spaces) which has hashes in it, such as `<hash>,<hash>` or a row of a table pasted as
-        `https://example.com/a.bin,<hash>`. Returns the parts, which join up to the same word.
-        A list inside an address, such as `https://example.com/<hash>;<hash>`, is part of that address and is not split.
+        Split a line so that hashes and IP addresses, and each indicator in a row of them, are in sentences of their
+        own. No text is removed. What counts as an indicator is set out in helpers/indicators.py.
         """
-        items = [item for item in LIST_ITEM_REGEX.findall(word) if item]
-        parts = []
-        # What the part being built has in it so far
-        has_hash = has_address = is_lone_hash = False
-        for item in items:
-            hashes = HASH_REGEX.findall(item)
-            rest = HASH_REGEX.sub("", item)
-            is_address = bool(ADDRESS_REGEX.search(rest)) and any(char.isalnum() for char in rest)
-            is_hash = len(hashes) == 1 and not any(char.isalnum() for char in rest)
-            if has_address:
-                split = is_hash and not has_hash
-            else:
-                split = is_lone_hash or bool(hashes)
-            if parts and not split:
-                parts[-1] += item
-                has_hash, has_address, is_lone_hash = has_hash or bool(hashes), has_address or is_address, False
-            else:
-                parts.append(item)
-                has_hash, has_address, is_lone_hash = bool(hashes), is_address, is_hash
-        return parts
-
-    @classmethod
-    def __split_by_indicator(cls, line):
-        """
-        Split a line so that hashes and IP addresses are in sentences of their own. No text is removed.
-        A hash keeps whatever is attached to it, such as `md5=` or a `;`. Indicators listed with no spaces between them
-        are separated, but a web address or file path with a hash in it is kept whole.
-        """
-        cuts = {len(line)}
-        taken = bytearray(len(line))  # marks the characters which are already in an indicator
+        parts_of_words = []  # (start, end) of each word, or of each indicator listed in one word
+        listed = set()
         for word in re.finditer(r"\S+", line):
-            if not HASH_REGEX.search(word.group()):
-                continue
-            cuts.update(word.span())
-            start = word.start()
-            for part in cls.__split_list(word.group()):
-                end = start + len(part)
-                cuts.add(end)
-                hashes = list(HASH_REGEX.finditer(part))
-                rest = HASH_REGEX.sub("", part)
-                only_hashes = not any(char.isalnum() for char in rest)
-                if hashes and ADDRESS_REGEX.search(rest) and not only_hashes:
-                    taken[start:end] = b"\x01" * len(part)
-                else:
-                    for match in hashes:
-                        taken[start + match.start() : start + match.end()] = b"\x01" * len(match.group())
-                    for current, following in pairwise(hashes):
-                        # Any punctuation separates hashes if there is nothing else, such as in `<hash>/<hash>`
-                        cut = current.end() if only_hashes else part.find(":", current.end(), following.start())
-                        if cut >= 0:
-                            cuts.add(start + cut + 1)
-                start = end
-        for regex in (IPV4_REGEX, IPV6_REGEX):
-            for match in regex.finditer(line):
-                start, end = match.span(1)
-                if not any(taken[start:end]):
-                    cuts.update((start, end))
-                    taken[start:end] = b"\x01" * (end - start)
+            spans = split_word(word.group())
+            for start, end in spans:
+                parts_of_words.append((word.start() + start, word.start() + end))
+            if len(spans) > 1:
+                listed.update(parts_of_words[-len(spans) :])
+        texts = [line[start:end] for start, end in parts_of_words]
+        row = is_row(
+            [(text, line[end : end + 1] == " ") for text, (_start, end) in zip(texts, parts_of_words, strict=True)]
+        )
+
+        cuts = {len(line)}
+        after_label = False
+        for text, (start, end) in zip(texts, parts_of_words, strict=True):
+            kind = get_kind(get_core(text))
+            addresses = [match.span(1) for regex in (IPV4_REGEX, IPV6_REGEX) for match in regex.finditer(text)]
+            is_label = bool(LONE_LABEL_REGEX.fullmatch(text))
+            if (start, end) in listed:
+                cuts.update((start, end))
+            # An IP address joined to something with a slash can't safely be told apart from a web address or file path,
+            # so it isn't cut out of the text around it
+            whole = kind == "ip" or (addresses and (kind or re.search(r"[/\\]", text)))
+            if HASH_REGEX.search(text) or whole or (row and kind):
+                cuts.update((start, end))
+            else:
+                cuts.update(start + position for span in addresses for position in span)
+            if row and is_label:
+                cuts.add(start)
+            if row and after_label:
+                cuts.discard(start)  # a label stays with what it is a label of
+            after_label = is_label
 
         parts, part_start = [], 0
         for end in sorted(cuts):

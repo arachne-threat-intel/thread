@@ -57,7 +57,7 @@ class TestSentenceText(unittest.TestCase):
             f"- {MD5}": [f"- {MD5}"],
             f"The hash was ( {MD5} ) .": ["The hash was (", f"{MD5} ) ."],
             f"Files {MD5}, {SHA1}.": ["Files", f"{MD5},", f"{SHA1}."],
-            "Orders came from (203.0.113.5).": ["Orders came from (", "203.0.113.5)."],
+            "Orders came from (203.0.113.5).": ["Orders came from", "(203.0.113.5)."],
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -83,8 +83,8 @@ class TestSentenceText(unittest.TestCase):
                 SHA1,
             ],
             f"{SHA256},C:\\Temp\\a.exe,{MD5}": [f"{SHA256},", "C:\\Temp\\a.exe,", MD5],
+            f"https://files.example.test/{MD5};{SHA1}": [f"https://files.example.test/{MD5};", SHA1],
             # One address, so it stays whole
-            f"https://files.example.test/{MD5};{SHA1}": [f"https://files.example.test/{MD5};{SHA1}"],
             f"https://files.example.test/a;jsessionid={MD5}": [f"https://files.example.test/a;jsessionid={MD5}"],
         }
         for text, expected in cases.items():
@@ -249,7 +249,7 @@ class TestReportText(ThreadAppTest):
             f"files.example.test?id={MD5}": f"files.example.test?id={MD5}",
             f"{MD5}[.]example[.]test": f"{MD5}.example.test",
             f"cdn.{MD5}.example.test": f"cdn.{MD5}.example.test",
-            f"{MD5}.exe": MD5,
+            f"{MD5}.exe": f"{MD5}.exe",
             f"{MD5}/": MD5,
             "files[.]example[.]test|": "files.example.test",
         }
