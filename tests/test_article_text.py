@@ -113,6 +113,59 @@ class TestWhatIsLeftOut(TestCase):
         page = as_page().replace("<article>", "<form id='main'><article>").replace("</article>", "</article></form>")
         self.assertEqual([TEXT, f"The end. {TEXT}"], lines_of(read_article(page)))
 
+    def test_sections_with_an_id_made_from_their_heading(self):
+        for heading in ("Session cookie theft", "Social engineering", "Network share discovery", "AD enumeration"):
+            with self.subTest(heading=heading):
+                section = (
+                    f"<section id='{heading.lower().replace(' ', '-')}'><h2>{heading}</h2><p>It hides.</p></section>"
+                )
+                self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read_middle(section))
+        self.assertEqual([], read_middle("<div id='newsletter'><h3>Newsletter</h3><p>One email a week.</p></div>"))
+        self.assertEqual([], read_middle("<div id='cookie-notice'><h3>Your choices</h3><p>Pick one.</p></div>"))
+
+    def test_classes_which_say_what_is_near_an_element(self):
+        for name in ("print:my-4 my-8", "has-meta-font-size", "content-with-sidebar"):
+            with self.subTest(name=name):
+                self.assertEqual([(PARAGRAPH, "It hides.")], read_middle(f"<div class='{name}'><p>It hides.</p></div>"))
+        for name in ("share print:my-4", "print:hidden", "has-icon sidebar"):
+            with self.subTest(name=name):
+                self.assertEqual([], read_middle(f"<div class='{name}'><p>Tell a friend.</p></div>"))
+
+    def test_headings_which_could_start_either(self):
+        links = "<ul><li><a href='/a'>Ten tips for a safer holiday</a></li><li><a href='/b'>An award</a></li></ul>"
+        for heading in ("More from the loader", "More on this campaign", "Recent posts by the actor"):
+            with self.subTest(heading=heading):
+                read = read_middle(f"<h3>{heading}</h3><p>It hides.</p>")
+                self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read)
+                self.assertEqual([], read_middle(f"<div><h3>{heading}</h3>{links}</div>"))
+
+    def test_a_short_last_box_of_indicators_is_kept(self):
+        for content in (f"<p>{HASHES[0]}</p>", "<p>evil[.]example[.]com</p>", "<ul><li>198.51.100.4</li></ul>"):
+            with self.subTest(content=content):
+                box = f"<div><h2>IOCs</h2>{content}</div>"
+                page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div>{box}</div></body>"
+                lines = lines_of(read_article(page))
+                self.assertEqual("IOCs", lines[2])
+                self.assertEqual(4, len(lines))
+
+    def test_a_link_to_another_report_about_indicators_is_left_out(self):
+        for card in ("<a href='/x'><h4>Old loader IOCs</h4></a>", "<h4><a href='/x'>Old loader IOCs</a></h4>"):
+            with self.subTest(card=card):
+                self.assertEqual([], read_middle(f"<div class='related-posts'>{card}</div>"))
+                page = f"<body><div><div><p>{TEXT}</p><p>The end. {TEXT}</p></div><div>{card}</div></div></body>"
+                self.assertEqual([TEXT, f"The end. {TEXT}"], lines_of(read_article(page)))
+
+    def test_plain_addresses_which_link_to_another_site_are_not_a_menu(self):
+        values = ["198.51.100.4", "198.51.100.5", "update.example.org", "https://files.example.net/invoice"]
+        items = "".join(
+            f'<li><a href="https://scan.example.org/{number}">{v}</a></li>' for number, v in enumerate(values)
+        )
+        self.assertEqual([(LIST_ITEM, value) for value in values], read_middle(f"<ul>{items}</ul>"))
+
+    def test_a_heading_in_a_button_is_kept(self):
+        read = read_middle("<h2><button>Indicators</button></h2><p>It hides.</p><button>Copy</button>")
+        self.assertEqual([(HEADER, "Indicators"), (PARAGRAPH, "It hides.")], read)
+
     def test_a_comment_in_a_code_sample_is_kept(self):
         code = '<pre><code>run()<span class="comment"> # start it</span></code></pre>'
         self.assertEqual([(PARAGRAPH, "run() # start it")], read_middle(code))
@@ -155,6 +208,10 @@ class TestTables(TestCase):
         rows = self.rows("<tr><td>a.exe<br>b.exe</td><td><p>Loader</p><p>Stealer</p></td></tr>")
         self.assertEqual([["a.exe", "Loader"], ["b.exe", "Stealer"]], rows)
 
+    def test_a_caption_is_kept(self):
+        rows = self.rows("<caption>Table 1. Hosts</caption><tr><td>a.example.com</td><td>Server</td></tr>")
+        self.assertEqual([["Table 1. Hosts"], ["a.example.com", "Server"]], rows)
+
     def test_a_table_used_for_layout(self):
         table = "<tr><td>1<br>2</td><td><pre>first()\nsecond()</pre></td></tr>"
         self.assertEqual([["1"], ["2"], ["first()"], ["second()"]], self.rows(table))
@@ -178,6 +235,10 @@ class TestUntrustedPages(TestCase):
             [(IMAGE, "https://blog.example.com/a.png"), (IMAGE, "https://blog.example.com/reports/b.png")], read
         )
 
+    def test_a_page_which_gives_another_base_address(self):
+        page = f"<html><head><base href='https://cdn.example.com/x/'></head><body><p>{TEXT}<img src='a.png'></p></body>"
+        self.assertIn((IMAGE, "https://cdn.example.com/x/a.png"), read_article(page, base_url=PAGE_URL))
+
     def test_badly_formed_pages(self):
         for page in ("", b"", " ", "\x00", "<!-- -->", "<html>", "<p", "<?xml version='1.0' encoding='x'?>", "<table>"):
             with self.subTest(page=page):
@@ -194,6 +255,9 @@ class TestUntrustedPages(TestCase):
             "elements": "<i></i>" * (size // 7),
             "headings": "<i></i><h3>Related posts</h3>" * (size // 29),
             "nesting": "<div class=menu>x" * (size // 17),
+            "nested menus": f"<p>{'word ' * (size // 6)}</p>{'<div class=menu>' * 240}{'abc ' * (size // 16)}",
+            "headings in a small box": f"<p>{'word ' * (size // 6)}</p><div>"
+            + "<div><h3>Related posts</h3></div>" * (size // 60),
             "columns": f"<table><tr>{'<td>a' * (size // 10)}<td>{'b<br>' * (size // 10)}</table>",
             "spanning cells": spanning,
             "images": "<img src=/a>" * (size // 12),
