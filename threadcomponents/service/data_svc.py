@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import anyio
 
-from threadcomponents.constants import IOC, TTP
+from threadcomponents.constants import CUT_OFF_TAG, IOC, TTP
 
 # Text to set on attack descriptions where this originally was not set
 NO_DESC = "No description provided"
@@ -561,6 +561,10 @@ class DataService:
                     updating["countries"].append(self.country_dict.get(assoc_value_c))
 
         return results
+
+    async def is_report_cut_off(self, report_id):
+        """Function to check whether the end of a report was left out of its analysis."""
+        return bool(await self.dao.get("original_html", {"report_uid": report_id, "tag": CUT_OFF_TAG}))
 
     async def get_report_sentences(self, report_id):
         """Function to retrieve all report sentences for a given report ID."""

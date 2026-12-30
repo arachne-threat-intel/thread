@@ -2,7 +2,7 @@ import json
 
 from aiohttp_jinja2 import web
 
-from threadcomponents.constants import TITLE, UID, URL
+from threadcomponents.constants import CUT_OFF_NOTE, TITLE, UID, URL
 from threadcomponents.enums import ReportStatus
 from threadcomponents.reports.afb_exporter import AFBExporter
 
@@ -141,6 +141,9 @@ class ReportExporter:
         dd = self.pdfmake_create_initial_dd()
         self.pdfmake_add_base_report_data(dd, title, report_status, report_url, date_of, start_date, end_date)
         self.pdfmake_add_keywords_table(dd, keywords, all_regions)
+        if await self.data_svc.is_report_cut_off(report_id):
+            dd["content"].append({"text": CUT_OFF_NOTE, "style": "bold"})
+            dd["content"].append({"text": "\n"})
         self.pdfmake_add_sentences_attack_ioc_tables(dd, sentences, indicators_of_compromise, flatten_sentences)
         self.pdfmake_add_supporting_country_info(dd, all_regions)
         return dd
@@ -257,6 +260,11 @@ class ReportExporter:
         ioc_table["body"] += ioc_rows if ioc_rows else [["-"]]
         dd["content"].append({"table": ioc_table})
 
+    @staticmethod
+    def _as_paragraph(text):
+        """Returns a sentence with one blank line after it, to add to the PDF."""
+        return text.rstrip("\n") + "\n\n"
+
     def _pdfmake_add_flattened_sentences(self, dd, sentences, indicators_of_compromise):
         """Adds a list of report-sentences to existing dictionary, dd, and returns table rows for sentences and IoCs."""
         sen_table_rows = []
@@ -268,7 +276,7 @@ class ReportExporter:
 
             # Add the article text to the PDF for local-use only
             if self.is_local and (sen_id not in seen_sentences):
-                dd["content"].append(sen_text)
+                dd["content"].append(self._as_paragraph(sen_text))
                 seen_sentences.add(sen_id)
 
             if sentence["attack_tid"] and sentence["active_hit"] and not sentence["inactive_attack"]:
@@ -311,7 +319,7 @@ class ReportExporter:
 
                 # Add the article text to the PDF for local-use only
                 if self.is_local and (sen_id not in seen_sentences):
-                    dd["content"].append(sen_text)
+                    dd["content"].append(self._as_paragraph(sen_text))
                     seen_sentences.add(sen_id)
 
                 if attack["attack_tid"] and mapping["active_hit"] and not attack["inactive_attack"]:
