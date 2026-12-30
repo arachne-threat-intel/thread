@@ -1,7 +1,8 @@
 import re
 
 from threadcomponents.constants import REST_IGNORED, REST_SUCCESS, UID
-from threadcomponents.helpers.ip_address import check_if_public_ip
+from threadcomponents.helpers.indicators import get_lone_indicator
+from threadcomponents.helpers.ip_address import check_if_public_ip, has_non_public_host
 from threadcomponents.managers.base_manager import ReportEntityManager
 
 
@@ -37,7 +38,7 @@ class IoCManager(ReportEntityManager):
         if not text:
             return REST_IGNORED
 
-        cleaned_ioc_text = self.__refang(text)
+        cleaned_ioc_text = self.__refang(get_lone_indicator(text) or text)
         _is_public_ip, cleaned_ioc_text = check_if_public_ip(cleaned_ioc_text, clean=True)
         return cleaned_ioc_text
 
@@ -67,7 +68,8 @@ class IoCManager(ReportEntityManager):
         # Don't automatically clean IoC for the user
         is_public_ip, _cleaned_ip = check_if_public_ip(text, clean=False)
 
-        if is_public_ip is False:  # avoid `if not` because None means not an IP address
+        # Avoid `if not` because None means not an IP address
+        if is_public_ip is False or has_non_public_host(text):
             error_msg = (
                 "This appears to be a link-local, multicast, or private IP address. "
                 "This cannot be flagged as an IoC. (Contact us if this is incorrect!)"
@@ -119,7 +121,7 @@ class IoCManager(ReportEntityManager):
 
         # Replacements to make at the beginning and end of the string
         replace_start = ("*",) + self.web_svc.BULLET_POINTS + self.web_svc.HYPHENS
-        replace_end = (".",) + self.web_svc.HYPHENS
+        replace_end = (".", ";", "|") + self.web_svc.HYPHENS
         replace_start_pattern = "^[{}]+".format(re.escape("".join(replace_start)))
         replace_end_pattern = "[{}]+$".format(re.escape("".join(replace_end)))
 

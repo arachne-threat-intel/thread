@@ -41,6 +41,14 @@
     </div>
   </div>
 {% endif %}
+{% if cut_off_note %}
+  <div class="p-3 px-5">
+    <div class="alert alert-danger d-flex align-items-center" role="alert">
+      <i class="pe-3 fas fa-exclamation-triangle"></i>
+      <div>{{cut_off_note}}</div>
+    </div>
+  </div>
+{% endif %}
 
 <h3 class="display-4 text-center">{{ file }}</h3>
 

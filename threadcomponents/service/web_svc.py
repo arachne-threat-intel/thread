@@ -345,21 +345,12 @@ class WebService:
 
     @staticmethod
     async def remove_html_markup_and_found(s):
-        tag = False
-        quote = False
-        out = ""
-        for c in s:
-            if c == "<" and not quote:
-                tag = True
-            elif c == ">" and not quote:
-                tag = False
-            elif (c == '"' or c == "'") and tag:
-                quote = not quote
-            elif not tag:
-                out = out + c
+        """
+        Function to tidy a sentence's text for training data and exports. The text is plain text, so anything which
+        looks like markup (such as a placeholder in a command) is part of the sentence and is kept.
+        """
         sep = "!FOUND:"
-        out = out.split(sep, 1)[0]
-        return out.strip().replace("\n", " ")
+        return s.split(sep, 1)[0].strip().replace("\n", " ")
 
     def get_response_from_url(self, url, log_errors=True, allow_error=True):
         """Function to return a request Response object from a given URL."""
