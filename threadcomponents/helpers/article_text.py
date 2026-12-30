@@ -88,14 +88,16 @@ REPORT_WORDS = _names(
     "indicators infrastructure ioc iocs malware mitigation mitigations remediation steps technique techniques theft ttps"
 )
 SURROUNDING_HEADINGS = re.compile(
-    r"(?:(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
+    # Only these words can come between, as "Recent leak site posts" can be a part of a report
+    r"(?:(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s"
+    r"(?:(?:blog|featured|great|latest|news|popular|recent|related|top)\s){0,2}"
     r"(?:posts?|blogs?|articles?|stories|reading|reads?)"
     r"|(?:related|recommended|more|latest)\s(?:content|news|resources|insights|topics))"
     r"(?:\s(?:like|you|for you|to (?:read|explore))\b.*)?|more like this"
     r"|you (?:may|might) (?:also )?(?:like|enjoy|be interested).*"
     r"|(?:read|up) next|share this.*|subscribe(?: (?:to|for|now|today).*)?|sign up (?:to|for|now|today).*"
     r"|(?:join|get) (?:our|the) (?:newsletter|mailing list).*|stay (?:up to date|informed|connected|in touch).*"
-    r"|follow us.*|table of contents|leave a (?:reply|comment)|comments?|about the authors?|tags?"
+    r"|follow us\b.*|table of contents|leave a (?:reply|comment)|comments?|about the authors?|tags?"
     r"|(?:keep|continue) reading)\W*",
     re.IGNORECASE,
 )

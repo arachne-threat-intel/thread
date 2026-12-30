@@ -83,6 +83,9 @@ class TestWhatIsLeftOut(TestCase):
             "Recent Articles",
             "Read next",
             "More stories to read",
+            "Recent blog posts",
+            "More top stories",
+            "Follow us on social media",
         ):
             with self.subTest(heading=heading):
                 self.assertEqual([], read_middle(f"<div><h3>{heading}</h3><p>Ten tips for a safer holiday.</p></div>"))
@@ -98,6 +101,9 @@ class TestWhatIsLeftOut(TestCase):
             "Follow-on",
             "What's next?",
             "Recent posts to the leak site",
+            "Recent leak site posts",
+            "Other file reads",
+            "Follow user activity",
         ):
             for section in (f"<div><h3>{heading}</h3><p>It hides.</p></div>", f"<h3>{heading}</h3><p>It hides.</p>"):
                 with self.subTest(section=section):
