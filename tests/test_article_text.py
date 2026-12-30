@@ -76,17 +76,32 @@ class TestPageLayouts(TestCase):
 
 class TestWhatIsLeftOut(TestCase):
     def test_headings_which_start_a_list_of_other_pages(self):
-        for heading in ("More blogs like this", "Related posts", "You may also like", "Recent Articles", "Read next"):
+        for heading in (
+            "More blogs like this",
+            "Related posts",
+            "You may also like",
+            "Recent Articles",
+            "Read next",
+            "More stories to read",
+        ):
             with self.subTest(heading=heading):
                 self.assertEqual([], read_middle(f"<div><h3>{heading}</h3><p>Ten tips for a safer holiday.</p></div>"))
                 following = f"<h3>{heading}</h3><p>Ten tips for a safer holiday.</p><h3>Indicators</h3>"
                 self.assertEqual([(HEADER, "Indicators")], read_middle(following))
 
     def test_headings_which_are_part_of_a_report(self):
-        for heading in ("More on the loader", "Related malware", "Recent campaigns", "Subscribed events", "Follow-on"):
-            with self.subTest(heading=heading):
-                read = read_middle(f"<div><h3>{heading}</h3><p>It hides.</p></div>")
-                self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read)
+        for heading in (
+            "More on the loader",
+            "Related malware",
+            "Recent campaigns",
+            "Subscribed events",
+            "Follow-on",
+            "What's next?",
+            "Recent posts to the leak site",
+        ):
+            for section in (f"<div><h3>{heading}</h3><p>It hides.</p></div>", f"<h3>{heading}</h3><p>It hides.</p>"):
+                with self.subTest(section=section):
+                    self.assertEqual([(HEADER, heading), (PARAGRAPH, "It hides.")], read_middle(section))
 
     def test_indicators_are_kept_whatever_their_box_is_called(self):
         for box in ("div class='sidebar'", "div class='dropdown-content' hidden", "aside"):

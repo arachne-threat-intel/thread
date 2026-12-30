@@ -91,8 +91,9 @@ SURROUNDING_HEADINGS = re.compile(
     r"(?:(?:(?:related|recommended|similar|popular|trending|latest|recent|more|other|further)\s(?:\w+\s){0,2}?"
     r"(?:posts?|blogs?|articles?|stories|reading|reads?)"
     r"|(?:related|recommended|more|latest)\s(?:content|news|resources|insights|topics))"
-    r"(?:\s(?:like|you|for you|to)\b.*)?|more like this|you (?:may|might) (?:also )?(?:like|enjoy|be interested).*"
-    r"|(?:read|up|what's) next|share this.*|subscribe(?: (?:to|for|now|today).*)?|sign up (?:to|for|now|today).*"
+    r"(?:\s(?:like|you|for you|to (?:read|explore))\b.*)?|more like this"
+    r"|you (?:may|might) (?:also )?(?:like|enjoy|be interested).*"
+    r"|(?:read|up) next|share this.*|subscribe(?: (?:to|for|now|today).*)?|sign up (?:to|for|now|today).*"
     r"|(?:join|get) (?:our|the) (?:newsletter|mailing list).*|stay (?:up to date|informed|connected|in touch).*"
     r"|follow us.*|table of contents|leave a (?:reply|comment)|comments?|about the authors?|tags?"
     r"|(?:keep|continue) reading)\W*",
