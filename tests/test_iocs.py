@@ -173,6 +173,10 @@ class TestIoCs(ThreadAppTest):
             "url:hxxp://10.0.0[.]5/a",
             "\u2192http://10.0.0.5/a",
             "\u219210.0.0.5/a",
+            "src=10.0.0.5/52344",
+            "inside:10.0.0.5/a",
+            "x=server.url=http://10.0.0.5/a",
+            "\u201curl\u201d:\u201chttp://10.0.0.5/a\u201d",
         ):
             with self.subTest(text=text):
                 await self.check_denied_ioc(text, report_id=report_id, sen_id=sen_id)
@@ -186,6 +190,8 @@ class TestIoCs(ThreadAppTest):
             "http://[fd00::1]/a",
             "localhost",
             '{"url":"http://10.0.0.5/a"}',
+            "<url>http://10.0.0.5/a</url>",
+            "<ip>10.0.0.5</ip>",
         ):
             with self.subTest(text=text):
                 await self.check_denied_ioc(None, suggest_and_save=True, dirty_text=text)
@@ -198,6 +204,8 @@ class TestIoCs(ThreadAppTest):
             "https://files.example.test/?ip=10.0.0.5",
             "https://files.example.test/?url=http://10.0.0.5/a",
             "fetch=http://8.8.8.8/a",
+            "src=8.8.8.8/a",
+            "https://files.example.test/a:10.0.0.5/b",
             "http://10.0.0.5.example.test/a",
         ):
             with self.subTest(text=text):

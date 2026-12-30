@@ -36,6 +36,8 @@ IPV4_REGEX = re.compile(
     re.VERBOSE,
 )
 IPV6_REGEX = re.compile(r"\b((?:[a-f0-9]{1,4}:|:){2,7}(?:[a-f0-9]{1,4}|:))\b", re.IGNORECASE | re.VERBOSE)
+# A slash which could make an IP address part of a longer address: not one in an XML tag, or in front of a port or size
+IN_ADDRESS_REGEX = re.compile(r"(?<!<)/(?!>|\d+(?:[,;|]|\W*$))|\\")
 # The longest sentence which is saved whole: rest_svc cuts anything longer when saving it. A sentence's HTML is the same
 # string, and so is within its own, larger, limit
 MAX_TEXT_LENGTH = 799
@@ -104,7 +106,7 @@ class TokenService:
                 cuts.update((start, end))
             # An IP address joined to something with a slash can't safely be told apart from a web address or file path,
             # so it isn't cut out of the text around it
-            whole = kind == "ip" or (addresses and (kind or re.search(r"[/\\]", text)))
+            whole = kind == "ip" or (addresses and (kind or IN_ADDRESS_REGEX.search(text)))
             hashes = [match.span() for match in HASH_REGEX.finditer(text)]
             if hashes and not kind and not ADDRESS_REGEX.search(text):
                 # Joined to other text by something which isn't a separator, such as a dash or a full-width comma

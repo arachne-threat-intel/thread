@@ -4,7 +4,8 @@ What counts as one indicator of compromise, and what separates two.
 One indicator is a hash, IP address, domain or file name, email address, web address or file path (defanged or not),
 with any label (such as `md5:`) and punctuation attached to it. A `,`, `;` or `|` separates two indicators; `:`, `=`
 and brackets also do after anything which isn't a web address or file path; `/`, `-` and `_` only do between hashes.
-A hash joined to other text by anything else is separated from it, unless it is in one of the other types.
+A hash joined to other text by anything else is separated from it, unless it is in one of the other types. A closing
+XML tag also separates two, and an indicator keeps the tags around it.
 """
 
 import ipaddress
@@ -27,10 +28,19 @@ DEFANGED = [
         (r"^hxxp", "http"),
     )
 ]
+# An XML tag with no space in it, or the end of one which has (such as `type="IP">`). Names are shorter than a hash
+TAG_NAME = r"[a-z_][\w-]{0,30}(?::[\w-]{1,30})?"
+TAG_REGEX = re.compile(rf"""(?:</?{TAG_NAME}/?|{TAG_NAME}=["'][\w-]{{0,30}}["'])>""", re.IGNORECASE)
+CLOSING_TAG = rf"(?:</{TAG_NAME}>|<{TAG_NAME}/>)"
+CLOSING_TAG_REGEX = re.compile(CLOSING_TAG, re.IGNORECASE)
+LONGEST_TAG = 70
+# The end of a tag whose last value is quoted, such as `ip="203.0.113.5"/>`
+TAG_END_REGEX = re.compile(r"""["']/>""")
+
 # Where a word might be cut in two. Defanged characters are matched first, so that they are never cut
 SEPARATOR_REGEX = re.compile(
     r"(?P<defanged>\[(?:\.|dot|:|://|at|@|/)\]|\((?:\.|dot|:|at|@)\))"
-    r"|(?P<list>[,;|]+)|(?P<join>(?:</|[:=()\[\]<>{}])+)|(?P<slash>[/\-_]+)",
+    rf"|(?P<list>[,;|]+)|(?P<tags>{CLOSING_TAG}+)|(?P<join>(?:[:=()\[\]>{{}}]|(?!{CLOSING_TAG})<)+)|(?P<slash>[/\-_]+)",
     re.IGNORECASE,
 )
 
@@ -38,9 +48,13 @@ LABELS = (
     r"(?:md5|sha-?(?:1|256|512)?|hash|ip(?:v[46])?|domain|host(?:name)?|url|uri|file(?:name|path)?|path|e-?mail|c2|ioc)"
 )
 # Any quoted name is a label too, as in JSON (such as `"dst_ip":`). It is shorter than a hash, which could be quoted
-LABEL = rf"""(?:{LABELS}|[a-z_][\w-]{{0,30}}(?=["']))["']?[:=]"""
+QUOTE = "[\"'\u2019\u201d]"
+LABEL = rf"(?:{LABELS}|[a-z_][\w-]{{0,30}}(?={QUOTE})){QUOTE}{{0,2}}[:=]"
+# So is any name in front of a scheme, drive or IPv4 address (such as `server=http://`)
+START_OF_ADDRESS = r"(?:[a-z][a-z\d+.-]*(?:://|\[:\]//|\[://\])|[a-z]:\\|\d{1,3}(?:\[?\.\]?\d{1,3}){3})"
+NAME_OF_ADDRESS = rf"[a-z_][\w-]{{0,30}}[:=](?=[\"']?{START_OF_ADDRESS})"
 # A label in front of an indicator, or one which is a word of its own
-LABEL_REGEX = re.compile(rf"{LABEL}(?!//)", re.IGNORECASE)
+LABEL_REGEX = re.compile(rf"{LABEL}(?!//)|{NAME_OF_ADDRESS}", re.IGNORECASE)
 LONE_LABEL_REGEX = re.compile(rf"\W*{LABEL}\W*", re.IGNORECASE)
 DATE_REGEX = re.compile(r"(?:\d{4}([-/.])\d\d?\1\d\d?|\d\d?([-/.])\d\d?\2\d{4})(?:[T_]\S*)?|\d\d?:\d\d(?::\d\d)?Z?")
 
@@ -52,8 +66,13 @@ TRAILING = QUOTES + ".,;:|=*!?<([{>)]}\u2013\u2014\u3001\u3002\uff0c\uff1a\uff1b
 HASH_TRAILING = "/\\-_+&#\u2026"
 BRACKETS = {")": "(", "]": "[", "}": "{", ">": "<"}
 
-# Marks text as part of a web address or file path
-ADDRESS_REGEX = re.compile(r"[/\\?]")
+# A quote which is escaped, as in JSON inside a string
+ESCAPED_QUOTE_REGEX = re.compile(r"""\\(["'])""")
+# The end of a quoted value
+CLOSING_QUOTE_REGEX = re.compile(rf"{QUOTE}[)\]}}]*$")
+
+# Marks text as part of a web address or file path. The slash of an XML tag doesn't
+ADDRESS_REGEX = re.compile(r"(?<!<)/(?!>)|[\\?]")
 # No indicator which is followed by another one is expected to be longer than this. It stops very long words taking
 # a time which grows with the square of their length
 LONGEST = 2048
@@ -96,14 +115,24 @@ def get_kind(text):
     return next((kind for kind, regex in KINDS if regex.fullmatch(text)), None)
 
 
+def __unescape_quotes(text):
+    """Replace each escaped quote with two quotes, so that the text keeps its length."""
+    return ESCAPED_QUOTE_REGEX.sub(r"\1\1", text)
+
+
 def get_core(text):
-    """The text without the label and punctuation around it."""
+    """The text without the label, XML tags and punctuation around it."""
+    text = __unescape_quotes(text)
 
     def skip_punctuation(index):
-        while index < len(text) and (
-            text[index] in LEADING or (text[index] == ":" and not text.startswith("::", index))
-        ):
-            index += 1
+        while index < len(text):
+            tag = TAG_REGEX.match(text, index)
+            if tag:
+                index = tag.end()
+            elif text[index] in LEADING or (text[index] == ":" and not text.startswith("::", index)):
+                index += 1
+            else:
+                break
         return index
 
     start = skip_punctuation(0)
@@ -115,8 +144,13 @@ def get_core(text):
     end = len(text)
     # The closing brackets which have no opening one
     unopened = {close: text.count(close) - text.count(opening) for close, opening in BRACKETS.items()}
-    while end and text[end - 1] in TRAILING:
+    while end and (text[end - 1] in TRAILING or TAG_END_REGEX.match(text, end - 2)):
         last = text[end - 1]
+        if last == ">":
+            tag_start = text.rfind("<", max(0, end - LONGEST_TAG), end)
+            if tag_start >= 0 and CLOSING_TAG_REGEX.fullmatch(text, tag_start, end):
+                end = tag_start
+                continue
         # Keep a closing bracket which has its opening one, and the `::` at the end of an IPv6 address
         if last in BRACKETS:
             if unopened[last] <= 0:
@@ -162,6 +196,7 @@ def split_word(word):
     """
     if not any(char.isalnum() for char in word) or get_kind(get_core(word)) in ("ip", "hash"):
         return [(0, len(word))]
+    word = __unescape_quotes(word)
 
     starts = [0]
     item_end = re.compile(r"[,;|]|$")
@@ -172,13 +207,17 @@ def split_word(word):
         kind, before = None, ""
         # Hashes, IP addresses, host names, email addresses and dates are all shorter than this
         if match.start() - start <= 400:
-            if LONE_LABEL_REGEX.fullmatch(word, start, end):
+            # Labels and tags stay with what comes after them
+            if LONE_LABEL_REGEX.fullmatch(word, start, end) or not get_core(word[start:end]):
                 continue
             before = get_core(word[start : match.start()])
             kind = get_kind(before)
 
         if match["list"]:
-            cut = kind in PLAIN or __next_kind(word, end)
+            in_quotes = kind and CLOSING_QUOTE_REGEX.search(word, max(start, match.start() - 9), match.start())
+            cut = kind in PLAIN or in_quotes or __next_kind(word, end)
+        elif match["tags"]:
+            cut = kind or __next_kind(word, end)
         elif match["slash"]:
             cut = kind == "hash" and __next_kind(word, end) == "hash"
         else:
@@ -214,7 +253,7 @@ def is_row(words):
         if previous and kind != "hash":
             return False
         previous = None
-        if not any(char.isalnum() for char in text) or LONE_LABEL_REGEX.fullmatch(text) or DATE_REGEX.fullmatch(core):
+        if not any(char.isalnum() for char in core) or LONE_LABEL_REGEX.fullmatch(text) or DATE_REGEX.fullmatch(core):
             continue
         if not kind:
             return False
@@ -231,7 +270,7 @@ def get_lone_indicator(text):
             part = word[start:end]
             core = get_core(part)
             if (
-                not any(char.isalnum() for char in part)
+                not any(char.isalnum() for char in core)
                 or LONE_LABEL_REGEX.fullmatch(part)
                 or DATE_REGEX.fullmatch(core)
             ):

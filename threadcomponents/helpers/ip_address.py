@@ -66,9 +66,15 @@ def has_non_public_host(text):
     if address.lower() == "localhost":
         return False
 
-    # Skip what isn't part of the address: punctuation, and a name joined to a scheme (such as `url=http://`)
+    # Skip what isn't part of the address: punctuation, and names joined to a scheme or an IPv4 address (as in
+    # `url=http://`)
     address = re.sub(r"^[^\w\[/\\]+", "", address)
-    address = re.sub(r"""^[\w-]+["']?[:=]\W*(?=[a-z][a-z\d+.-]*://)""", "", address, flags=re.IGNORECASE)
+    address = re.sub(
+        r"^(?:\w[\w.-]*[\"'\u2019\u201d]?[:=]\W*)+(?=[a-z][a-z\d+.-]*://|(?:\d{1,3}\.){3}\d)",
+        "",
+        address,
+        flags=re.IGNORECASE,
+    )
     # The host comes after any scheme and username, and before any port, path, network size or query
     start = re.match(r"(?:[a-z][a-z\d+.-]*:(?=[/\\]{2}))?(?:[/\\]{2})?", address, re.IGNORECASE).end()
     host = re.split(r"[/\\?#]", address[start:], maxsplit=1)[0].rsplit("@", 1)[-1]

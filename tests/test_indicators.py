@@ -154,8 +154,35 @@ class TestListedIndicators(unittest.TestCase):
             ],
             f'{{"{MD5}":"loader.exe"}}': [MD5, "loader.exe"],
             f"<md5>{MD5}</md5><sha1>{SHA1}</sha1><sha256>{SHA256}</sha256>": [MD5, SHA1, SHA256],
+            f"<url>http://e.test/a</url><ip>203.0.113.5</ip><md5>{MD5}</md5>": ["http://e.test/a", "203.0.113.5", MD5],
+            f"<ioc><file>C:\\T\\a.exe</file><ip>203.0.113.5</ip></ioc><h>x-{MD5}</h>": [
+                "C:\\T\\a.exe",
+                "203.0.113.5",
+                MD5,
+            ],
+            '<Content type="IP">203.0.113.5</Content>': ["203.0.113.5"],
+            '<item ip="203.0.113.5"/>': ["203.0.113.5"],
+            "server=http://e.test/a,dst=203.0.113.5": ["http://e.test/a", "203.0.113.5"],
+            "203.0.113.5<br/>evil.test<br/>bad.test": ["203.0.113.5", "evil.test", "bad.test"],
+            '{"url":"http://e.test/a","id":"x","ip":"203.0.113.5"}': ["http://e.test/a", "203.0.113.5"],
+            f'{{\\"url\\":\\"http://e.test/a\\",\\"md5\\":\\"{MD5}\\"}}': ["http://e.test/a", MD5],
+            f"{{\u201curl\u201d:\u201chttp://e.test/a\u201d,\u201cmd5\u201d:\u201c{MD5}\u201d}}": [
+                "http://e.test/a",
+                MD5,
+            ],
         }
         for line, expected in cases.items():
+            with self.subTest(line=line):
+                found = [get_lone_indicator(sentence) for sentence in self.split(line)]
+                self.assertEqual([indicator for indicator in found if indicator], expected)
+
+    def test_ip_address_with_a_name_and_a_port_or_size(self):
+        """As in a firewall log, where the port can come after a slash."""
+        for line, expected in {
+            "src=203.0.113.5/52344": ["203.0.113.5"],
+            "(inside:203.0.113.5/443)": ["203.0.113.5/443"],
+            "dst=203.0.113.0/24,src=203.0.113.5/443": ["203.0.113.0/24", "203.0.113.5/443"],
+        }.items():
             with self.subTest(line=line):
                 found = [get_lone_indicator(sentence) for sentence in self.split(line)]
                 self.assertEqual([indicator for indicator in found if indicator], expected)
@@ -189,6 +216,9 @@ class TestListedIndicators(unittest.TestCase):
             "fe80::",
             "203.0.113.0/24",
             "203.0.113.5:443",
+            "https://files.example.test/<id>",
+            "C:\\Users\\<user>\\a.exe",
+            "http://203.0.113.5/52344",
             f"md5: {MD5}",
         ):
             with self.subTest(text=text):
